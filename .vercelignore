@@ -1,0 +1,11 @@
+node_modules/
+uploads/
+server/uploads/
+client/uploads/
+client/test-results/
+client/playwright-report/
+docs/screenshots/
+docs/*.pdf
+.git/
+.env
+.env.local
