@@ -793,7 +793,7 @@ export function SupplierPortalApp() {
                     <span className="mt-2 text-xs font-medium">
                       {selectedFile
                         ? `${selectedFile.name} (${Math.ceil(selectedFile.size / 1024)} KB)`
-                        : 'Select JPEG, PNG, HEIC, or PDF document'}
+                        : 'Select JPEG, PNG, HEIC, or PDF document (Max 25 MB)'}
                     </span>
                     <input
                       id="supplier-counter-file"
@@ -803,7 +803,16 @@ export function SupplierPortalApp() {
                       onChange={(e) => {
                         setUploadErr(null);
                         setUploadOk(null);
-                        setSelectedFile(e.target.files?.[0] ?? null);
+                        const chosen = e.target.files?.[0] ?? null;
+                        if (chosen && chosen.size > 25 * 1024 * 1024) {
+                          setSelectedFile(null);
+                          setUploadErr(
+                            'File exceeds the 25 MB maximum upload limit. Please choose a smaller file.',
+                          );
+                          e.target.value = '';
+                          return;
+                        }
+                        setSelectedFile(chosen);
                       }}
                     />
                   </label>

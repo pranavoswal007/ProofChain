@@ -1024,4 +1024,53 @@ describe('Phase 2 Evidence, Signatures, Draft Shipments & AI Assist', () => {
       });
     expect(submitRes.status).toBe(201);
   });
+
+  it('H.1 #5a: accepts a 24 MB image upload under the 25 MB limit with unchanged original bytes and SHA-256', async () => {
+    const { token, draftId } = await seedFixture('upload-24mb@test.io');
+    const targetBytes = 24 * 1024 * 1024;
+    const padSize = targetBytes - VALID_JPEG_NO_EXIF.length;
+    const bigJpeg = Buffer.concat([VALID_JPEG_NO_EXIF, Buffer.alloc(padSize, 0x2a)]);
+    const expectedSha = sha256(bigJpeg);
+
+    const res = await request(app)
+      .post('/api/v1/evidence')
+      .set('Authorization', `Bearer ${token}`)
+      .field('shipmentId', draftId)
+      .field('type', 'photo')
+      .attach('file', bigJpeg, 'dock-24mb.jpg');
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.sha256).toBe(expectedSha);
+
+    const dlRes = await request(app)
+      .get(`/api/v1/evidence/${res.body.data._id}/file`)
+      .set('Authorization', `Bearer ${token}`)
+      .buffer(true)
+      .parse((r, cb) => {
+        const chunks: Buffer[] = [];
+        r.on('data', (c: Buffer) => chunks.push(c));
+        r.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    expect(dlRes.status).toBe(200);
+    expect((dlRes.body as Buffer).length).toBe(bigJpeg.length);
+    expect(sha256(dlRes.body as Buffer)).toBe(expectedSha);
+  });
+
+  it('H.1 #5b: rejects a 26 MB upload cleanly with HTTP 413 PAYLOAD_TOO_LARGE and friendly 25 MB limit message', async () => {
+    const { token, draftId } = await seedFixture('upload-26mb@test.io');
+    const targetBytes = 26 * 1024 * 1024;
+    const padSize = targetBytes - VALID_JPEG_NO_EXIF.length;
+    const oversizedJpeg = Buffer.concat([VALID_JPEG_NO_EXIF, Buffer.alloc(padSize, 0x2b)]);
+
+    const res = await request(app)
+      .post('/api/v1/evidence')
+      .set('Authorization', `Bearer ${token}`)
+      .field('shipmentId', draftId)
+      .field('type', 'photo')
+      .attach('file', oversizedJpeg, 'dock-26mb.jpg');
+
+    expect(res.status).toBe(413);
+    expect(res.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(res.body.error.message).toMatch(/25 MB/i);
+  });
 });
