@@ -330,6 +330,7 @@ describe('Checkpoint C: Nightly Integrity Sweep, Evidence Pack Variants, CSV/PDF
     expect(v1.status).toBe(200);
     expect(Object.keys(v1.body.data).sort()).toEqual(
       [
+        'anchorStatus',
         'attestedHeadHash',
         'attestedValidAtSeq',
         'chainAdvanced',

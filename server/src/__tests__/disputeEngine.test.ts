@@ -257,7 +257,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
           // PAYMENT_HOLD_CLEARED appends right after DISPUTE_RESOLVED
           const resolvedEvent = await Event.findOne({
             chainId: poId,
-            type: expectedEventType,
+            ...(expectedEventType ? { type: expectedEventType as never } : {}),
           }).lean();
           expect(resolvedEvent).toBeTruthy();
         } else {
@@ -486,6 +486,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
       .set('Authorization', `Bearer ${managerToken}`)
       .send({
         type: 'refund',
+        faultParty: 'supplier',
         amount: 9000000,
         closingNote: 'Over cap attempt',
       });
@@ -496,6 +497,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         type: 'refund',
+        faultParty: 'supplier',
         amount: 9000000,
       });
     expect(adminNoReason.status).toBe(400);
@@ -505,6 +507,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
         type: 'refund',
+        faultParty: 'supplier',
         amount: 9000000,
         overrideReason: 'Includes emergency air-freight recovery penalty approved by VP',
         closingNote: 'Settled with override',
@@ -520,7 +523,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
     const missing = await request(app)
       .post(`/api/v1/disputes/${disputeId}/resolve`)
       .set('Authorization', `Bearer ${managerToken}`)
-      .send({ type: 'replacement', amount: 8000000 });
+      .send({ type: 'replacement', faultParty: 'supplier', amount: 8000000 });
     expect(missing.status).toBe(400);
 
     const ok = await request(app)
@@ -528,6 +531,7 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
       .set('Authorization', `Bearer ${managerToken}`)
       .send({
         type: 'replacement',
+        faultParty: 'supplier',
         amount: 8000000,
         replacementQty: 40,
         promisedDate: new Date(Date.now() + 7 * 86_400_000).toISOString(),
@@ -556,7 +560,13 @@ describe('Checkpoint A: Dispute Engine, Ledger Intent Atomicity, GST, Payment Ho
     await request(app)
       .post(`/api/v1/disputes/${disputeId}/resolve`)
       .set('Authorization', `Bearer ${managerToken}`)
-      .send({ type: 'credit_note', taxRateBps: 1800, amount: 9440000, closingNote: 'Settled' });
+      .send({
+        type: 'credit_note',
+        faultParty: 'supplier',
+        taxRateBps: 1800,
+        amount: 9440000,
+        closingNote: 'Settled',
+      });
     po = await PurchaseOrder.findById(poId).lean();
     expect(po?.paymentHold?.active).toBe(false);
     expect(po?.paymentHold?.heldAmount).toBe(0);

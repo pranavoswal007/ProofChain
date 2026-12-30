@@ -527,6 +527,44 @@
           }
         },
         {
+          "name": "Download self-contained Evidence Pack ZIP bundle (manifest.json, PDF, original files) for offline verify:pack (Admin, Manager)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/purchase-orders/{{id}}/evidence-packs/{{packId}}/bundle"
+          }
+        },
+        {
+          "name": "Refresh external anchor proof onto an existing Evidence Pack (Admin, Manager)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/purchase-orders/{{id}}/evidence-packs/{{packId}}/refresh-anchor",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
           "name": "Update purchase order status (Admin, Manager)",
           "request": {
             "method": "PATCH",
@@ -545,6 +583,23 @@
               "mode": "raw",
               "raw": "{}"
             }
+          }
+        },
+        {
+          "name": "Verify external anchor inclusion, Ed25519 signature, and RFC 3161 TSA receipt for a PO",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/purchase-orders/{{id}}/anchor/verify"
           }
         }
       ]
@@ -778,6 +833,27 @@
               }
             ],
             "url": "{{baseUrl}}/evidence/{{id}}/void",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Erase evidence media under privacy/PII policy, retain a tombstone marker, and log EVIDENCE_ERASED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/evidence/{{id}}/erase",
             "body": {
               "mode": "raw",
               "raw": "{}"
@@ -1542,6 +1618,116 @@
               }
             ],
             "url": "{{baseUrl}}/internal/tick",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "Trigger an immediate per-org Merkle anchor batch (Admin only)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/anchors/now",
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          }
+        },
+        {
+          "name": "KPI overview metrics for Admin and Manager",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/analytics/overview"
+          }
+        },
+        {
+          "name": "Ranked supplier scorecards for Admin and Manager",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/analytics/suppliers"
+          }
+        },
+        {
+          "name": "Detailed single-supplier scorecard with shrinkage breakdown",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/analytics/suppliers/{{id}}/scorecard"
+          }
+        },
+        {
+          "name": "Rule-based delivery and evidence anomaly indicators",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/analytics/anomalies"
+          }
+        },
+        {
+          "name": "Dismiss a rule-based anomaly indicator with an audit reason",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{token}}"
+              }
+            ],
+            "url": "{{baseUrl}}/analytics/anomalies/{{id}}/dismiss",
             "body": {
               "mode": "raw",
               "raw": "{}"

@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import mongoose from 'mongoose';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { env } from '../config/env';
-import { EmailOutbox, type EmailTemplate, type IEmailOutbox } from '../models';
+import { Dispute, EmailOutbox, type EmailTemplate, type IEmailOutbox } from '../models';
 import { notFound } from '../utils/AppError';
 import { createStructuredNotification } from './notification.service';
 
@@ -261,6 +261,8 @@ export async function processDueOutboxEmails(now: Date = new Date(), limit = 25)
 }
 
 export async function listDisputeOutboxRows(orgId: string, disputeId: string) {
+  const dispute = await Dispute.findOne({ _id: disputeId, orgId }).select('_id').lean();
+  if (!dispute) throw notFound('Dispute');
   const rows = await EmailOutbox.find({ orgId, disputeId })
     .select('template status attempts nextAttemptAt sentAt lastError createdAt')
     .sort({ createdAt: -1 })

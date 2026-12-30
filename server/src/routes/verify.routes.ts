@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { publicVerifyRateLimiter } from '../middleware/rateLimit';
 import { validate } from '../middleware/validate';
 import { EvidencePack, PurchaseOrder } from '../models';
+import { verifyAnchorForPO } from '../services/anchor.service';
 import { verifyChain } from '../services/ledger.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { notFound } from '../utils/AppError';
@@ -37,9 +38,10 @@ router.get(
         ? constantTimeHexEquals(pack.packSha256.toLowerCase(), queryHash)
         : Boolean(pack.packSha256 && pack.status === 'ready');
 
-    const [po, chainAtGeneration] = await Promise.all([
-      PurchaseOrder.findById(pack.poId).select('ledgerHead').lean(),
+    const [po, chainAtGeneration, anchorVerify] = await Promise.all([
+      PurchaseOrder.findById(pack.poId).select('ledgerHead orgId').lean(),
       verifyChain(pack.poId, pack.attestedValidAtSeq),
+      verifyAnchorForPO(pack.orgId, pack.poId).catch(() => null),
     ]);
 
     const chainAdvanced =
@@ -61,6 +63,17 @@ router.get(
         attestedValidAtSeq: attestedValidAtSeq && (pack.integrityValid ?? true),
         attestedHeadHash: pack.attestedHeadHash,
         chainAdvanced,
+        anchorStatus: anchorVerify
+          ? {
+              anchored: anchorVerify.anchored,
+              valid: anchorVerify.valid,
+              status: anchorVerify.status,
+              anchoredSeq: anchorVerify.anchoredSeq,
+              genTime: anchorVerify.genTime,
+              newerUnanchoredCount: anchorVerify.newerUnanchoredCount,
+              epoch: anchorVerify.epoch ?? null,
+            }
+          : null,
       },
     });
   }),

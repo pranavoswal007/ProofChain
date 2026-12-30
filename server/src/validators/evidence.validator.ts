@@ -63,3 +63,7 @@ export const refuseDriverSignatureBodySchema = z
 export const voidEvidenceBodySchema = z.object({
   reason: z.string().trim().min(3, 'Void reason must be at least 3 characters').max(300),
 });
+
+export const eraseEvidenceBodySchema = z.object({
+  reason: z.string().trim().min(5, 'Erasure reason must be at least 5 characters').max(300),
+});

@@ -71,10 +71,11 @@ export const openApiSpec = {
           packId: { type: 'string' },
           variant: { type: 'string', enum: ['internal', 'shareable'] },
           integrityValid: { type: 'boolean' },
-          status: { type: 'string', enum: ['pending', 'ready', 'failed'] },
+          status: { type: 'string', enum: ['pending', 'processing', 'ready', 'failed'] },
           packSha256: { type: 'string', nullable: true },
           attestedValidAtSeq: { type: 'integer' },
           attestedHeadHash: { type: 'string' },
+          anchorStatus: { type: 'string', enum: ['anchored', 'unanchored'] },
           manifestCount: { type: 'integer' },
           generatedAt: { type: 'string', format: 'date-time' },
           errorMessage: { type: 'string', nullable: true },
@@ -196,6 +197,15 @@ export const openApiSpec = {
             },
           },
           notes: { type: 'string' },
+          fulfillmentSummary: {
+            type: 'object',
+            required: ['orderedUnits', 'receivedGoodUnits', 'fillRatio'],
+            properties: {
+              orderedUnits: { type: 'integer' },
+              receivedGoodUnits: { type: 'integer' },
+              fillRatio: { type: 'number' },
+            },
+          },
           integrityStatus: { $ref: '#/components/schemas/IntegrityStatus' },
           ledgerHead: {
             type: 'object',
@@ -1163,6 +1173,29 @@ export const openApiSpec = {
         responses: { '200': { description: 'Manifest JSON' } },
       },
     },
+    '/purchase-orders/{id}/evidence-packs/{packId}/bundle': {
+      get: {
+        summary:
+          'Download self-contained Evidence Pack ZIP bundle (manifest.json, PDF, original files) for offline verify:pack (Admin, Manager)',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'packId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: { '200': { description: 'ZIP bundle download' } },
+      },
+    },
+    '/purchase-orders/{id}/evidence-packs/{packId}/refresh-anchor': {
+      post: {
+        summary: 'Refresh external anchor proof onto an existing Evidence Pack (Admin, Manager)',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'packId', in: 'path', required: true, schema: { type: 'string' } },
+        ],
+        responses: {
+          '200': { description: 'Updated Evidence Pack anchor status and attestation' },
+        },
+      },
+    },
     '/purchase-orders/{id}/status': {
       patch: {
         summary: 'Update purchase order status (Admin, Manager)',
@@ -1539,6 +1572,48 @@ export const openApiSpec = {
         },
       },
     },
+    '/evidence/{id}/erase': {
+      post: {
+        summary:
+          'Erase evidence media under privacy/PII policy, retain a tombstone marker, and log EVIDENCE_ERASED',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: { reason: { type: 'string' } },
+              },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Evidence file erased and tombstone recorded',
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    success: { type: 'boolean' },
+                    data: {
+                      type: 'object',
+                      properties: {
+                        evidenceId: { type: 'string' },
+                        status: { type: 'string', enum: ['erased'] },
+                        erasedAt: { type: 'string', format: 'date-time' },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     '/evidence/{id}/file': {
       get: {
         summary:
@@ -1766,11 +1841,15 @@ export const openApiSpec = {
             'application/json': {
               schema: {
                 type: 'object',
-                required: ['type'],
+                required: ['type', 'faultParty'],
                 properties: {
                   type: {
                     type: 'string',
                     enum: ['credit_note', 'replacement', 'refund', 'rejected'],
+                  },
+                  faultParty: {
+                    type: 'string',
+                    enum: ['supplier', 'carrier', 'internal', 'none'],
                   },
                   amount: { type: 'integer' },
                   taxRateBps: { type: 'integer' },
@@ -2253,6 +2332,82 @@ export const openApiSpec = {
         summary: 'Run fenced SLA scheduler tick (requires X-Internal-Secret header)',
         security: [],
         responses: { '200': { description: 'Scheduler tick summary' } },
+      },
+    },
+    '/anchors/now': {
+      post: {
+        summary: 'Trigger an immediate per-org Merkle anchor batch (Admin only)',
+        responses: {
+          '200': { description: 'Anchor batch created or no changes since last anchor' },
+        },
+      },
+    },
+    '/purchase-orders/{id}/anchor/verify': {
+      get: {
+        summary:
+          'Verify external anchor inclusion, Ed25519 signature, and RFC 3161 TSA receipt for a PO',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: { '200': { description: 'Anchor verification result' } },
+      },
+    },
+    '/analytics/overview': {
+      get: {
+        summary: 'KPI overview metrics for Admin and Manager',
+        parameters: [
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'supplierId', in: 'query', schema: { type: 'string' } },
+        ],
+        responses: { '200': { description: 'Analytics overview KPIs' } },
+      },
+    },
+    '/analytics/suppliers': {
+      get: {
+        summary: 'Ranked supplier scorecards for Admin and Manager',
+        parameters: [
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+        ],
+        responses: { '200': { description: 'Supplier ranking and scorecards' } },
+      },
+    },
+    '/analytics/suppliers/{id}/scorecard': {
+      get: {
+        summary: 'Detailed single-supplier scorecard with shrinkage breakdown',
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } },
+          { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } },
+        ],
+        responses: { '200': { description: 'Supplier scorecard breakdown' } },
+      },
+    },
+    '/analytics/anomalies': {
+      get: {
+        summary: 'Rule-based delivery and evidence anomaly indicators',
+        parameters: [{ name: 'includeDismissed', in: 'query', schema: { type: 'boolean' } }],
+        responses: { '200': { description: 'Anomaly list with evidence links' } },
+      },
+    },
+    '/analytics/anomalies/{id}/dismiss': {
+      post: {
+        summary: 'Dismiss a rule-based anomaly indicator with an audit reason',
+        parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['reason'],
+                properties: {
+                  reason: { type: 'string' },
+                },
+              },
+            },
+          },
+        },
+        responses: { '200': { description: 'Anomaly dismissed' } },
       },
     },
   },

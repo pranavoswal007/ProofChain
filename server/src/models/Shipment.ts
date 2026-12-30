@@ -61,12 +61,12 @@ const shipmentSchema = new Schema<IShipment>(
       required: true,
       default: [],
       validate: {
-        validator: function (this: IShipment, items: IShipmentLineItem[]) {
+        validator(this: IShipment, items: IShipmentLineItem[]) {
           if (this.status === 'Draft') return Array.isArray(items);
           return Array.isArray(items) && items.length > 0;
         },
         message: 'Finalized shipment must contain at least one line item',
-      },
+      } as never,
     },
     status: {
       type: String,

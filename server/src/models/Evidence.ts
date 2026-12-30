@@ -74,6 +74,9 @@ export interface IEvidence extends Document {
   voidedAt?: Date;
   voidedBy?: string;
   voidReason?: string;
+  erasedAt?: Date;
+  erasedBy?: string;
+  erasedReason?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -129,11 +132,15 @@ const evidenceSchema = new Schema<IEvidence>(
     voidedAt: { type: Date, required: false, index: true },
     voidedBy: { type: String, trim: true, required: false },
     voidReason: { type: String, trim: true, maxlength: 300, required: false },
+    erasedAt: { type: Date, required: false, index: true },
+    erasedBy: { type: String, trim: true, required: false },
+    erasedReason: { type: String, trim: true, maxlength: 300, required: false },
   },
   { timestamps: true },
 );
 
 evidenceSchema.index({ orgId: 1, shipmentId: 1, createdAt: -1 });
 evidenceSchema.index({ orgId: 1, sha256: 1, shipmentId: 1 });
+evidenceSchema.index({ orgId: 1, uploadedByRole: 1, createdAt: -1 });
 
 export const Evidence = mongoose.model<IEvidence>('Evidence', evidenceSchema);

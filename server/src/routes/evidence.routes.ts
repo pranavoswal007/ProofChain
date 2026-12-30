@@ -6,6 +6,7 @@ import { createRateLimiter } from '../middleware/rateLimit';
 import { uploadEvidenceFile } from '../middleware/upload';
 import { objectIdSchema, validate } from '../middleware/validate';
 import {
+  eraseEvidenceBodySchema,
   refuseDriverSignatureBodySchema,
   uploadEvidenceBodySchema,
   uploadSignatureBodySchema,
@@ -53,6 +54,13 @@ router.post(
   requireRole('Admin', 'Manager', 'Warehouse'),
   validate({ params: idParamSchema, body: voidEvidenceBodySchema }),
   evidenceController.voidDraftEvidence,
+);
+
+router.post(
+  '/:id/erase',
+  requireRole('Admin', 'Manager'),
+  validate({ params: idParamSchema, body: eraseEvidenceBodySchema }),
+  evidenceController.eraseEvidence,
 );
 
 router.get(

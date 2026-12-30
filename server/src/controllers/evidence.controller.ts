@@ -55,6 +55,16 @@ export const voidDraftEvidence = asyncHandler(async (req: Request, res: Response
   res.json({ success: true, data: evidence });
 });
 
+export const eraseEvidence = asyncHandler(async (req: Request, res: Response) => {
+  const result = await evidenceService.eraseEvidenceFile({
+    orgId: req.user!.orgId,
+    evidenceId: String(req.params.id),
+    actorId: req.user!.userId,
+    reason: req.body.reason,
+  });
+  res.json({ success: true, data: result });
+});
+
 export const listByShipment = asyncHandler(async (req: Request, res: Response) => {
   const shipmentId = String(req.params.shipmentId);
   await assertSupplierShipmentAccess(req, shipmentId);

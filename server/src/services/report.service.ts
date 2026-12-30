@@ -2,10 +2,14 @@ import { Dispute, Organization } from '../models';
 import { createPdfDocument } from '../utils/pdfLoader';
 
 /**
- * Protects CSV cells against spreadsheet formula injection (=, +, -, @, tab, CR)
- * per OWASP CSV Injection guidelines, and applies RFC-4180 quoting.
+ * Protects CSV text cells against spreadsheet formula injection (=, +, -, @, tab, CR)
+ * per OWASP CSV Injection guidelines, while preserving numeric cells (including negative numbers)
+ * as unprefixed numbers. Applies RFC-4180 quoting where needed.
  */
 export function sanitizeCsvCell(raw: string | number | null | undefined): string {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? String(raw) : '';
+  }
   const str = raw === null || raw === undefined ? '' : String(raw);
   const trimmedLeading = str.replace(/^ +/, '');
   const safe =
@@ -77,6 +81,9 @@ export async function generateDiscrepancyReportCsv(
     'PO Number',
     'Supplier',
     'Status',
+    'Ex-Tax Amount',
+    'Tax Amount',
+    'Incl-Tax Amount',
     'Ex-Tax Impact',
     'Tax Total',
     'Incl-Tax Impact',
@@ -100,6 +107,9 @@ export async function generateDiscrepancyReportCsv(
         poObj?.poNumber ?? 'N/A',
         supObj?.name ?? 'Unknown Supplier',
         d.status,
+        Number(((d.financialImpact ?? 0) / 100).toFixed(2)),
+        Number(((d.taxTotal ?? 0) / 100).toFixed(2)),
+        Number(((inclTax ?? 0) / 100).toFixed(2)),
         formatMinorUnitsEnIn(d.financialImpact, currency),
         formatMinorUnitsEnIn(d.taxTotal ?? 0, currency),
         formatMinorUnitsEnIn(inclTax, currency),

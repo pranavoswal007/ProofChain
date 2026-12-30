@@ -8,6 +8,7 @@ export const SCHEDULED_JOB_TYPES = [
   'sla_escalate',
   'delivery_window_notice',
   'integrity_sweep',
+  'anchor_org',
 ] as const;
 export type ScheduledJobType = (typeof SCHEDULED_JOB_TYPES)[number];
 
@@ -24,6 +25,7 @@ export interface IScheduledJob extends Document {
   lockedUntil?: Date;
   lastFence?: number;
   lastError?: string;
+  meta?: Record<string, unknown>;
   completedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -42,6 +44,7 @@ const scheduledJobSchema = new Schema<IScheduledJob>(
     lockedUntil: { type: Date, required: false },
     lastFence: { type: Number, required: false },
     lastError: { type: String, required: false },
+    meta: { type: Schema.Types.Mixed, required: false },
     completedAt: { type: Date, required: false },
   },
   { collection: 'scheduled_jobs', timestamps: true },

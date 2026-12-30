@@ -1,12 +1,14 @@
 import {
   Organization,
   PurchaseOrder,
+  Shipment,
   Supplier,
   type IPOLineItem,
   type PurchaseOrderStatus,
 } from '../models';
 import { badRequest, conflict, notFound } from '../utils/AppError';
 import { buildPagination, formatPaginatedResponse } from '../utils/pagination';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import { appendEvent } from './ledger.service';
 import { reconcileCloseReceiving } from './reconciliation.service';
 import { getIntegrityStatusForPO } from './security.service';
@@ -219,11 +221,44 @@ export async function getPurchaseOrderById(orgId: string, poId: string, role = '
     orgFlags.blindReceiving,
     orgFlags.warehouseCanSeePrices,
   );
+
+  // Only roles permitted to see BOTH ordered quantities and non-hidden pricing receive fulfillmentSummary/fillRatio
+  const canExposeFillRatio =
+    role === 'Admin' ||
+    role === 'Manager' ||
+    (role === 'Warehouse' && !sanitized.effectiveBlindReceiving && orgFlags.warehouseCanSeePrices);
+
+  let fulfillmentSummary:
+    { orderedUnits: number; receivedGoodUnits: number; fillRatio: number } | undefined;
+
+  if (canExposeFillRatio) {
+    const shipments = await Shipment.find({
+      poId: po._id,
+      orgId,
+      status: { $ne: 'Draft' },
+    })
+      .select('lineItems')
+      .lean();
+
+    const orderedUnits = (po.lineItems ?? []).reduce((sum, li) => sum + (li.orderedQty ?? 0), 0);
+    let receivedGoodUnits = 0;
+    for (const s of shipments) {
+      for (const li of s.lineItems ?? []) {
+        receivedGoodUnits += Math.max(0, (li.receivedQty ?? 0) - (li.damagedQty ?? 0));
+      }
+    }
+    const fillRatio =
+      orderedUnits > 0
+        ? Math.min(2, Math.round((receivedGoodUnits / orderedUnits) * 1000) / 1000)
+        : 0;
+    fulfillmentSummary = { orderedUnits, receivedGoodUnits, fillRatio };
+  }
+
   if (role === 'Admin' || role === 'Manager') {
     const integrityStatus = await getIntegrityStatusForPO(po._id, orgId);
-    return { ...sanitized, integrityStatus };
+    return { ...sanitized, fulfillmentSummary, integrityStatus };
   }
-  return sanitized;
+  return fulfillmentSummary ? { ...sanitized, fulfillmentSummary } : sanitized;
 }
 
 export async function updatePurchaseOrderStatus(
@@ -238,6 +273,7 @@ export async function updatePurchaseOrderStatus(
   po.status = status;
   if (notes !== undefined) po.notes = notes;
   await po.save();
+  await invalidateOrgAnalyticsCache(orgId);
   return po;
 }
 
@@ -254,5 +290,7 @@ export async function closePurchaseOrderReceiving(
     throw badRequest(`Cannot close receiving on a purchase order with status '${po.status}'`);
   }
 
-  return reconcileCloseReceiving({ po, actorId, notes });
+  const closed = await reconcileCloseReceiving({ po, actorId, notes });
+  await invalidateOrgAnalyticsCache(orgId);
+  return closed;
 }

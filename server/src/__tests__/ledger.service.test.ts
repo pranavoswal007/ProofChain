@@ -84,8 +84,11 @@ describe('Ledger Service — PO-keyed Chain, Tamper Detection & Concurrency', ()
     const verification = await verifyChain(po._id);
     expect(verification).toEqual({
       valid: true,
+      verificationStatus: 'valid',
       brokenAtIndex: null,
       totalEvents: 3,
+      erasedEvidenceCount: 0,
+      observedHeadHash: e2.hash,
     });
   });
 
@@ -327,8 +330,11 @@ describe('Ledger Service — PO-keyed Chain, Tamper Detection & Concurrency', ()
     const verification = await verifyChain(po._id);
     expect(verification).toEqual({
       valid: true,
+      verificationStatus: 'valid',
       brokenAtIndex: null,
       totalEvents: 20,
+      erasedEvidenceCount: 0,
+      observedHeadHash: lastEvent.hash,
     });
   });
 

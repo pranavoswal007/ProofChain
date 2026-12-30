@@ -17,6 +17,12 @@ export type DiscrepancyClassification = (typeof DISCREPANCY_CLASSIFICATIONS)[num
 export const RESOLUTION_TYPES = ['credit_note', 'replacement', 'refund', 'rejected'] as const;
 export type ResolutionType = (typeof RESOLUTION_TYPES)[number];
 
+export const FAULT_PARTIES = ['supplier', 'carrier', 'internal', 'none', 'unattributed'] as const;
+export type FaultParty = (typeof FAULT_PARTIES)[number];
+
+export const ASSIGNABLE_FAULT_PARTIES = ['supplier', 'carrier', 'internal', 'none'] as const;
+export type AssignableFaultParty = (typeof ASSIGNABLE_FAULT_PARTIES)[number];
+
 export interface IDisputeDiscrepancy {
   sku: string;
   name: string;
@@ -38,6 +44,7 @@ export interface IDisputeDiscrepancy {
 
 export interface IDisputeResolution {
   type: ResolutionType;
+  faultParty?: FaultParty;
   /** Integer minor units (defaults to incl-tax for credit_note/refund) */
   amount: number;
   amountExTax?: number;
@@ -116,6 +123,7 @@ export interface IDispute extends Document {
   slaDeadline: Date;
   slaWarningSentAt?: Date;
   windowNoticeSentAt?: Date;
+  notifiedAt?: Date;
   acknowledgedAt?: Date;
   acknowledgedBy?: string;
   proposedResolution?: IProposedResolution;
@@ -179,6 +187,7 @@ const disputeSchema = new Schema<IDispute>(
     slaDeadline: { type: Date, required: true, index: true },
     slaWarningSentAt: { type: Date },
     windowNoticeSentAt: { type: Date },
+    notifiedAt: { type: Date },
     acknowledgedAt: { type: Date },
     acknowledgedBy: { type: String, trim: true },
     proposedResolution: {
@@ -202,6 +211,10 @@ const disputeSchema = new Schema<IDispute>(
       type: {
         type: String,
         enum: RESOLUTION_TYPES,
+      },
+      faultParty: {
+        type: String,
+        enum: FAULT_PARTIES,
       },
       amount: { type: Number, min: 0 },
       amountExTax: { type: Number, min: 0 },
@@ -248,6 +261,9 @@ const disputeSchema = new Schema<IDispute>(
 );
 
 disputeSchema.index({ orgId: 1, status: 1, slaDeadline: 1 });
+disputeSchema.index({ orgId: 1, supplierId: 1, status: 1, createdAt: -1 });
+disputeSchema.index({ orgId: 1, createdAt: -1 });
+disputeSchema.index({ orgId: 1, 'discrepancies.sku': 1, supplierId: 1, createdAt: -1 });
 disputeSchema.index({ 'ledgerIntent.intentId': 1 }, { sparse: true });
 
 export const Dispute = mongoose.model<IDispute>('Dispute', disputeSchema);

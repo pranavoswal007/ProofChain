@@ -8,11 +8,48 @@ export interface ValidationSchemas {
   params?: ZodTypeAny;
 }
 
+function findForbiddenNoSqlKey(value: unknown, trail = ''): string | null {
+  if (value === null || typeof value !== 'object') {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      const hit = findForbiddenNoSqlKey(value[i], `${trail}[${i}]`);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+    if (key.startsWith('$') || key.includes('.')) {
+      return trail ? `${trail}.${key}` : key;
+    }
+    const hit = findForbiddenNoSqlKey(nested, trail ? `${trail}.${key}` : key);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/**
+ * Rejects MongoDB query/operator injection keys (e.g. `$ne`, `$gt`, `$where`, dotted keys)
+ * anywhere inside `req.body`, `req.query`, or `req.params`.
+ */
+export function rejectNoSqlOperators(req: Request, _res: Response, next: NextFunction) {
+  const hit =
+    findForbiddenNoSqlKey(req.body, 'body') ??
+    findForbiddenNoSqlKey(req.query, 'query') ??
+    findForbiddenNoSqlKey(req.params, 'params');
+
+  if (hit) {
+    return next(badRequest(`Disallowed operator key detected in request (${hit})`));
+  }
+  next();
+}
+
 export function validate(schemas: ValidationSchemas) {
   return (req: Request, _res: Response, next: NextFunction) => {
     try {
       if (schemas.params) {
-        req.params = schemas.params.parse(req.params);
+        req.params = schemas.params.parse(req.params) as typeof req.params;
       }
       if (schemas.query) {
         const parsedQuery = schemas.query.parse(req.query);

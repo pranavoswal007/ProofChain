@@ -2,32 +2,59 @@ import http from 'http';
 import { createApp } from './app';
 import { connectDB, disconnectDB } from './config/db';
 import { env } from './config/env';
+import { logger } from './config/logger';
+import { validateProductionBootGuards } from './config/prodGuards';
 import { sweepPendingDisputeIntents } from './services/dispute.service';
-import { startSlaSchedulerInterval, stopSlaSchedulerInterval } from './services/scheduler.service';
+import {
+  releaseProcessLeasesOnShutdown,
+  startSlaSchedulerInterval,
+  stopSlaSchedulerInterval,
+} from './services/scheduler.service';
 import { initSocketIO } from './sockets';
 
 async function bootstrap() {
+  validateProductionBootGuards();
   await connectDB();
-  console.log('[ProofChain] Connected to MongoDB');
+  logger.info('Connected to MongoDB');
 
   await sweepPendingDisputeIntents().catch((err) => {
-    console.warn('[ProofChain] Startup intent sweep warning:', err);
+    logger.warn({ err }, 'Startup intent sweep warning');
   });
 
   const app = createApp();
   const server = http.createServer(app);
-  initSocketIO(server);
+  const io = initSocketIO(server);
 
   server.listen(env.PORT, () => {
-    console.log(`[ProofChain] API server listening on http://localhost:${env.PORT}/api/v1`);
+    logger.info({ port: env.PORT }, 'ProofChain API server listening');
     startSlaSchedulerInterval();
   });
 
+  let shuttingDown = false;
   const shutdown = async (signal: string) => {
-    console.log(`[ProofChain] ${signal} received, shutting down gracefully...`);
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info({ signal }, 'Shutdown signal received, stopping intake and draining connections');
     stopSlaSchedulerInterval();
+
+    const forceTimer = setTimeout(() => {
+      logger.error('Graceful shutdown timeout reached; forcing exit');
+      process.exit(1);
+    }, 10_000);
+    forceTimer.unref();
+
+    await releaseProcessLeasesOnShutdown().catch((err) => {
+      logger.warn({ err }, 'Failed releasing distributed locks on shutdown');
+    });
+
+    await new Promise<void>((resolve) => {
+      void io.close(() => resolve());
+    });
+
     server.close(async () => {
       await disconnectDB();
+      clearTimeout(forceTimer);
+      logger.info('Shutdown complete');
       process.exit(0);
     });
   };
@@ -37,6 +64,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch((err) => {
-  console.error('[ProofChain] Fatal startup error:', err);
+  logger.error({ err }, 'Fatal startup error');
   process.exit(1);
 });
