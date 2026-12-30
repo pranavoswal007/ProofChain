@@ -191,3 +191,10 @@ export const publicVerifyRateLimiter = createMongoRateLimiter({
   keyPrefix: 'public-verify',
   onMongoDown: 'fail_open',
 });
+
+export const internalTickRateLimiter = createMongoRateLimiter({
+  windowMs: 60 * 1000,
+  maxRequests: 60,
+  keyPrefix: 'internal-tick',
+  onMongoDown: 'memory_fallback',
+});
