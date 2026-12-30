@@ -5,8 +5,21 @@ import { signAccessToken } from '../middleware/auth';
 import { badRequest, conflict, notFound, unauthorized } from '../utils/AppError';
 import { constantTimeHexEquals, generateOpaqueToken, sha256 } from '../utils/crypto';
 
+export const DEMO_DEFAULT_PASSWORD = 'DemoPass123!';
 const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const INVITE_TTL_MS = 72 * 60 * 60 * 1000;
+
+export function assertDemoCredentialAllowed(email: string, password: string): void {
+  const isProdDemoAllowed =
+    process.env.DEMO_MODE === 'true' && process.env.ALLOW_PROD_SEED === 'true';
+  if (process.env.NODE_ENV === 'production' && !isProdDemoAllowed) {
+    if (password === DEMO_DEFAULT_PASSWORD || email.toLowerCase().endsWith('@proofchain.demo')) {
+      throw badRequest(
+        'Demo credentials and @proofchain.demo accounts cannot be created in production without DEMO_MODE=true and ALLOW_PROD_SEED=true',
+      );
+    }
+  }
+}
 
 function slugify(name: string): string {
   const base = name
@@ -36,8 +49,8 @@ async function buildUserSession(user: {
 
   const rawRefreshToken = generateOpaqueToken(32);
   await RefreshToken.create({
-    userId: user._id,
-    orgId: user.orgId,
+    userId: user._id.toString(),
+    orgId: user.orgId.toString(),
     tokenHash: sha256(rawRefreshToken),
     expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
   });
@@ -79,6 +92,7 @@ export async function registerUser(input: {
   email: string;
   password: string;
 }) {
+  assertDemoCredentialAllowed(input.email, input.password);
   const existingUser = await User.findOne({ email: input.email.toLowerCase() });
   if (existingUser) {
     throw conflict('An account with this email already exists');
