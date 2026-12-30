@@ -9,10 +9,31 @@ let ioInstance: SocketIOServer | null = null;
 
 const PRIVILEGED_ROLES: ReadonlySet<UserRole> = new Set(['Admin', 'Manager']);
 
+export function getSocketAllowedOrigins(): Set<string> {
+  const allowed = new Set<string>([env.CLIENT_URL]);
+  if (process.env.VERCEL_URL) {
+    allowed.add(`https://${process.env.VERCEL_URL}`);
+  }
+  if (process.env.VERCEL_BRANCH_URL) {
+    allowed.add(`https://${process.env.VERCEL_BRANCH_URL}`);
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+    allowed.add(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+  }
+  return allowed;
+}
+
 export function initSocketIO(httpServer: http.Server): SocketIOServer {
+  const allowedOrigins = getSocketAllowedOrigins();
   ioInstance = new SocketIOServer(httpServer, {
+    transports: ['websocket', 'polling'],
     cors: {
-      origin: env.CLIENT_URL,
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('Origin not allowed by Socket.io CORS policy'), false);
+      },
       credentials: true,
     },
   });

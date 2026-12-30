@@ -6,6 +6,7 @@ import request from 'supertest';
 import { createApp } from '../app';
 import { Event, MagicLinkToken } from '../models';
 import { initSocketIO } from '../sockets';
+import { createStructuredNotification } from '../services/notification.service';
 import { sha256 } from '../utils/crypto';
 
 describe('ProofChain REST API Integration', () => {
@@ -1002,6 +1003,254 @@ describe('ProofChain REST API Integration', () => {
     } finally {
       mgrSocket?.disconnect();
       whSocket?.disconnect();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('ratio leak sweep [PO list]: omits fillRatio, fulfillmentPercentage, fulfillmentSummary, and orderedQty for Warehouse', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    const blindPoId = await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-BLIND');
+    await request(app)
+      .post('/api/v1/purchase-orders')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        poNumber: 'PO-RATIO-NORM',
+        supplierId,
+        expectedDeliveryDate: new Date().toISOString(),
+        blindReceiving: false,
+        lineItems: [{ sku: 'SKU-R1', name: 'Bolt', orderedQty: 100, unitPrice: 1000 }],
+      });
+    await request(app)
+      .post('/api/v1/shipments')
+      .set('Authorization', `Bearer ${warehouseToken}`)
+      .send({
+        poId: blindPoId,
+        deliveryNo: 'DEL-R-LIST',
+        isFinalDelivery: false,
+        lineItems: [{ sku: 'SKU-B1', receivedQty: 50, damagedQty: 0 }],
+      });
+
+    const listRes = await request(app)
+      .get('/api/v1/purchase-orders')
+      .set('Authorization', `Bearer ${warehouseToken}`);
+    expect(listRes.status).toBe(200);
+    const listJson = JSON.stringify(listRes.body);
+    expect(listJson).not.toMatch(/fillRatio|fulfillmentPercentage|fulfillmentSummary/);
+    const blindItem = listRes.body.data.items.find(
+      (i: { poNumber: string }) => i.poNumber === 'PO-RATIO-BLIND',
+    );
+    expect(blindItem.lineItems[0].orderedQty).toBeUndefined();
+  });
+
+  it('ratio leak sweep [PO detail]: omits fillRatio, fulfillmentPercentage, and fulfillmentSummary on both blind PO and prices-hidden PO for Warehouse', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    const blindPoId = await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-DET-BL');
+    const normalRes = await request(app)
+      .post('/api/v1/purchase-orders')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        poNumber: 'PO-RATIO-DET-NORM',
+        supplierId,
+        expectedDeliveryDate: new Date().toISOString(),
+        blindReceiving: false,
+        lineItems: [{ sku: 'SKU-R2', name: 'Washer', orderedQty: 100, unitPrice: 1000 }],
+      });
+    const normalPoId = normalRes.body.data._id as string;
+
+    const blindDetail = await request(app)
+      .get(`/api/v1/purchase-orders/${blindPoId}`)
+      .set('Authorization', `Bearer ${warehouseToken}`);
+    expect(blindDetail.status).toBe(200);
+    expect(JSON.stringify(blindDetail.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty|orderedUnits/,
+    );
+
+    const normalDetail = await request(app)
+      .get(`/api/v1/purchase-orders/${normalPoId}`)
+      .set('Authorization', `Bearer ${warehouseToken}`);
+    expect(normalDetail.status).toBe(200);
+    expect(JSON.stringify(normalDetail.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary/,
+    );
+  });
+
+  it('ratio leak sweep [Shipments]: omits fillRatio, fulfillmentPercentage, fulfillmentSummary, and orderedQty across submit and list for Warehouse', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    const blindPoId = await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-SHIP');
+
+    const submitRes = await request(app)
+      .post('/api/v1/shipments')
+      .set('Authorization', `Bearer ${warehouseToken}`)
+      .send({
+        poId: blindPoId,
+        deliveryNo: 'DEL-R-SHIP',
+        isFinalDelivery: true,
+        lineItems: [{ sku: 'SKU-B1', receivedQty: 400, damagedQty: 0 }],
+      });
+    expect(submitRes.status).toBe(201);
+    expect(JSON.stringify(submitRes.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+    );
+
+    const shipId = submitRes.body.data.shipment._id as string;
+    const [listRes, detailRes] = await Promise.all([
+      request(app)
+        .get(`/api/v1/shipments?poId=${blindPoId}`)
+        .set('Authorization', `Bearer ${warehouseToken}`),
+      request(app)
+        .get(`/api/v1/shipments/${shipId}`)
+        .set('Authorization', `Bearer ${warehouseToken}`),
+    ]);
+    expect(JSON.stringify(listRes.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+    );
+    expect(JSON.stringify(detailRes.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+    );
+  });
+
+  it('ratio leak sweep [Dashboard/Analytics]: denies Warehouse analytics overview (403) and keeps dashboard KPI queries free of fillRatio and orderedQty', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-DASH');
+
+    const analyticsRes = await request(app)
+      .get('/api/v1/analytics/overview')
+      .set('Authorization', `Bearer ${warehouseToken}`);
+    expect(analyticsRes.status).toBe(403);
+
+    const [poDashRes, shipDashRes] = await Promise.all([
+      request(app)
+        .get('/api/v1/purchase-orders?page=1&limit=5')
+        .set('Authorization', `Bearer ${warehouseToken}`),
+      request(app)
+        .get('/api/v1/shipments?page=1&limit=5')
+        .set('Authorization', `Bearer ${warehouseToken}`),
+    ]);
+    expect(JSON.stringify({ po: poDashRes.body, sh: shipDashRes.body })).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+    );
+  });
+
+  it('ratio leak sweep [Notifications]: omits fillRatio, fulfillmentPercentage, and orderedQty from Warehouse notification feed', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    const blindPoId = await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-NTF');
+    await request(app)
+      .post('/api/v1/shipments')
+      .set('Authorization', `Bearer ${warehouseToken}`)
+      .send({
+        poId: blindPoId,
+        deliveryNo: 'DEL-R-NTF',
+        isFinalDelivery: true,
+        lineItems: [{ sku: 'SKU-B1', receivedQty: 400, damagedQty: 0 }],
+      });
+
+    const notifRes = await request(app)
+      .get('/api/v1/notifications')
+      .set('Authorization', `Bearer ${warehouseToken}`);
+    expect(notifRes.status).toBe(200);
+    expect(JSON.stringify(notifRes.body)).not.toMatch(
+      /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+    );
+  });
+
+  it('ratio leak sweep [Socket.io payloads]: omits fillRatio, fulfillmentPercentage, and orderedQty from Warehouse socket emits', async () => {
+    const { adminToken, warehouseToken, supplierId } = await setupOrgSupplierUsers();
+    const blindPoId = await createBlindPOFixture(adminToken, supplierId, 'PO-RATIO-SOCK');
+
+    const server = http.createServer(app);
+    initSocketIO(server);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const port = (server.address() as { port: number }).port;
+
+    const whSocket = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { token: warehouseToken },
+      transports: ['websocket'],
+    });
+    const receivedEvents: unknown[] = [];
+    whSocket.on('shipment:reconciled', (p) => receivedEvents.push(p));
+    whSocket.on('notification:new', (p) => receivedEvents.push(p));
+
+    try {
+      await new Promise<void>((resolve) => whSocket.on('connect', resolve));
+      await request(app)
+        .post('/api/v1/shipments')
+        .set('Authorization', `Bearer ${warehouseToken}`)
+        .send({
+          poId: blindPoId,
+          deliveryNo: 'DEL-R-SOCK',
+          isFinalDelivery: true,
+          lineItems: [{ sku: 'SKU-B1', receivedQty: 420, damagedQty: 0 }],
+        });
+      await new Promise((r) => setTimeout(r, 120));
+      expect(receivedEvents.length).toBeGreaterThanOrEqual(1);
+      expect(JSON.stringify(receivedEvents)).not.toMatch(
+        /fillRatio|fulfillmentPercentage|fulfillmentSummary|orderedQty/,
+      );
+    } finally {
+      whSocket.disconnect();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('H.1 #6a: Socket.io handshake rejects unauthenticated clients cleanly', async () => {
+    const server = http.createServer(app);
+    initSocketIO(server);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const port = (server.address() as { port: number }).port;
+
+    const unauthSocket = ioClient(`http://127.0.0.1:${port}`, {
+      transports: ['polling'],
+      reconnection: false,
+    });
+
+    try {
+      const errMsg = await new Promise<string>((resolve) => {
+        unauthSocket.on('connect_error', (err) => resolve(err.message));
+        unauthSocket.on('connect', () => resolve('CONNECTED_UNEXPECTEDLY'));
+      });
+      expect(errMsg).toMatch(/Unauthorized/i);
+    } finally {
+      unauthSocket.disconnect();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('H.1 #6b: authenticated Manager socket updates notifications cleanly over HTTP long-polling fallback', async () => {
+    const { orgId, managerToken, supplierId } = await setupOrgSupplierUsers();
+    const server = http.createServer(app);
+    initSocketIO(server);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    const port = (server.address() as { port: number }).port;
+
+    const mgrSocket = ioClient(`http://127.0.0.1:${port}`, {
+      auth: { token: managerToken },
+      transports: ['polling'],
+      upgrade: false,
+      reconnection: false,
+    });
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        mgrSocket.on('connect', () => resolve());
+        mgrSocket.on('connect_error', reject);
+      });
+      expect(mgrSocket.io.engine.transport.name).toBe('polling');
+
+      const receivedPromise = new Promise<Record<string, unknown>>((resolve) => {
+        mgrSocket.on('notification:new', (payload: Record<string, unknown>) => resolve(payload));
+      });
+
+      await createStructuredNotification({
+        orgId,
+        targetRoles: ['Manager'],
+        type: 'DISPUTE_OPENED',
+        poId: supplierId,
+      });
+
+      const received = await receivedPromise;
+      expect(received.type).toBe('DISPUTE_OPENED');
+    } finally {
+      mgrSocket.disconnect();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
