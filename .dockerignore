@@ -1,0 +1,13 @@
+.git
+.github
+.lighthouseci
+.env
+.env.*
+node_modules
+client/dist
+client/test-results
+client/playwright-report
+server/dist
+server/uploads
+docs/screenshots
+**/*.log

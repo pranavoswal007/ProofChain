@@ -1,0 +1,81 @@
+# ==============================================================================
+# Render Blueprint — ProofChain Production API + Scheduled Internal Tick Cron
+# Paired with: Client SPA on Vercel (vercel.json) + MongoDB Atlas
+# Evidence uploads: 25 MB max (enforced coherently in Multer, Nginx & client wizard)
+# Cron target: PROOFCHAIN_API_URL MUST be the public Render service URL (https://...)
+# ==============================================================================
+
+services:
+  - type: web
+    name: proofchain-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /readyz
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: '4000'
+      - key: ENFORCE_PROD_GUARDS
+        value: 'true'
+      - key: COOKIE_SECURE
+        value: 'true'
+      - key: DEMO_MODE
+        value: 'false'
+      - key: MONGODB_URI
+        sync: false
+      - key: CLIENT_URL
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: '587'
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: MAGIC_LINK_SECRET
+        sync: false
+      - key: LEDGER_SECRET
+        sync: false
+      - key: MAIL_OUTBOX_KEY
+        sync: false
+      - key: INTERNAL_TICK_SECRET
+        sync: false
+      - key: ANCHOR_SIGNING_KEY
+        sync: false
+      - key: ANCHOR_KEY_ID
+        value: anchor-ed25519-2026-01
+      - key: ANCHOR_PROVIDER
+        value: rfc3161
+      - key: ANCHOR_TSA_URL
+        value: https://freetsa.org/tsr
+
+  - type: cron
+    name: proofchain-tick
+    runtime: image
+    image:
+      url: curlimages/curl:8.11.1
+    schedule: '*/5 * * * *'
+    startCommand: >-
+      sh -c 'curl --fail --silent --show-error -X POST
+      "${PROOFCHAIN_API_URL%/}/api/v1/internal/tick"
+      -H "X-Internal-Secret: ${INTERNAL_TICK_SECRET}"'
+    # IMPORTANT: Set PROOFCHAIN_API_URL to your public Render Web Service URL (https://proofchain-api.onrender.com)
+    envVars:
+      - key: PROOFCHAIN_API_URL
+        sync: false
+      - key: INTERNAL_TICK_SECRET
+        sync: false

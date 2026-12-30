@@ -13,6 +13,13 @@ server/uploads/
 client/uploads/
 client/test-results/
 client/playwright-report/
+.lighthouseci/
 docs/*.pdf
 .vercel
 .env*
+*.pem
+*.key
+*.p12
+*.dump
+dump/
+*.archive
