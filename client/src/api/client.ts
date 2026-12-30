@@ -40,6 +40,148 @@ export interface PublicVerifyPackDTO {
   attestedValidAtSeq: number;
   attestedHeadHash: string;
   chainAdvanced: boolean;
+  anchorStatus?: {
+    anchored: boolean;
+    valid: boolean;
+    status: string;
+    anchoredSeq: number | null;
+    genTime: string | null;
+    newerUnanchoredCount: number;
+    epoch: number | null;
+  } | null;
+}
+
+export interface VerifyAnchorResultDTO {
+  anchored: boolean;
+  valid: boolean;
+  status:
+    | 'verified'
+    | 'unanchored'
+    | 'pending'
+    | 'failed'
+    | 'chain_gap'
+    | 'proof_invalid'
+    | 'signature_invalid'
+    | 'signed_after_compromise'
+    | 'timestamp_invalid'
+    | 'ledger_mismatch';
+  message: string;
+  anchoredSeq: number | null;
+  genTime: string | null;
+  newerUnanchoredCount: number;
+  batchId?: string;
+  epoch?: number;
+  root?: string;
+  prevAnchorRoot?: string;
+  keyId?: string;
+}
+
+export interface AnchorNowResultDTO {
+  anchored: boolean;
+  reason?: string;
+  batchId?: string;
+  epoch?: number | null;
+  root?: string | null;
+  leafCount?: number;
+  status?: string;
+  genTime?: string | null;
+}
+
+export interface AnalyticsOverviewDTO {
+  currency: string;
+  timezone: string;
+  openDisputes: number;
+  totalDisputes: number;
+  moneyAtRiskMinor: number;
+  avgResolutionHours: number | null;
+  avgSupplierResponseHours: number | null;
+  fulfilmentAccuracyPct: number | null;
+  closedPosCount: number;
+  slaBreachCount: number;
+  disputesOverTime: Array<{ date: string; count: number; totalImpactMinor: number }>;
+  topProblematicSkus: Array<{
+    sku: string;
+    name: string;
+    discrepancyQty: number;
+    disputeCount: number;
+    totalImpactMinor: number;
+  }>;
+}
+
+export interface ScoreComponentBreakdownDTO {
+  key: 'accuracy' | 'disputeRate' | 'responseTime' | 'resolutionTime' | 'evidenceCooperation';
+  label: string;
+  available: boolean;
+  observationCount: number;
+  rawScore: number | null;
+  shrunkScore: number | null;
+  orgMean: number | null;
+  baseWeight: number;
+  effectiveWeight: number;
+  peerCount: number;
+  shrinkageApplied: boolean;
+}
+
+export interface SupplierScorecardDTO {
+  supplierId: string;
+  supplierName: string;
+  currency: string;
+  insufficientData: boolean;
+  insufficientReason: string | null;
+  score: number | null;
+  closedPosCount: number;
+  totalOrderedUnits: number;
+  supplierFaultDisputedPosCount: number;
+  supplierFaultDisputesCount: number;
+  pendingAttributionCount: number;
+  excludedDisputesCount: number;
+  shrinkageK: number;
+  minClosedPos: number;
+  baselineStatus: 'org_baseline_active' | 'no org baseline yet';
+  weightsFallbackUsed: boolean;
+  components: Record<ScoreComponentBreakdownDTO['key'], ScoreComponentBreakdownDTO>;
+  bounds: {
+    worstDisputeRate: number;
+    bestResponseHours: number;
+    worstResponseHours: number;
+    bestResolutionHours: number;
+    worstResolutionHours: number;
+  };
+  disputes: Array<{
+    _id: string;
+    poNumber: string;
+    status: string;
+    financialImpact: number;
+    faultParty: string;
+    resolutionType: string | null;
+    countsAgainstScore: boolean;
+    createdAt: string;
+  }>;
+}
+
+export interface AnalyticsAnomalyItemDTO {
+  anomalyKey: string;
+  type: string;
+  severity: 'info' | 'warning';
+  supplierId: string | null;
+  supplierName: string | null;
+  sku: string | null;
+  summary: string;
+  explanation: string;
+  evidenceLinks: string[];
+  dismissed: boolean;
+  dismissReason: string | null;
+  dismissedAt: string | null;
+}
+
+export interface AnalyticsAnomaliesResponseDTO {
+  anomalies: AnalyticsAnomalyItemDTO[];
+  staffPatterns?: Array<{
+    patternType: string;
+    actorId: string;
+    count: number;
+    note: string;
+  }>;
 }
 
 export type SubmitDraftBody =
@@ -660,4 +802,72 @@ export const apiClient = {
     const envelope = res.data as { data?: PublicVerifyPackDTO } | undefined;
     return envelope?.data as PublicVerifyPackDTO;
   },
+
+  triggerAnchorNow: () =>
+    unwrapTypedCall<AnchorNowResultDTO>('/anchors/now', (headers) =>
+      typedApi.POST('/anchors/now', { headers }),
+    ),
+
+  verifyPOAnchor: (poId: string) =>
+    unwrapTypedCall<VerifyAnchorResultDTO>(`/purchase-orders/${poId}/anchor/verify`, (headers) =>
+      typedApi.GET('/purchase-orders/{id}/anchor/verify', {
+        headers,
+        params: { path: { id: poId } },
+      }),
+    ),
+
+  refreshEvidencePackAnchor: (poId: string, packId: string) =>
+    unwrapTypedCall<{ packId: string; anchorStatus: 'anchored' | 'unanchored' }>(
+      `/purchase-orders/${poId}/evidence-packs/${packId}/refresh-anchor`,
+      (headers) =>
+        typedApi.POST('/purchase-orders/{id}/evidence-packs/{packId}/refresh-anchor', {
+          headers,
+          params: { path: { id: poId, packId } },
+        }),
+    ),
+
+  getAnalyticsOverview: (params?: { from?: string; to?: string; supplierId?: string }) =>
+    unwrapTypedCall<AnalyticsOverviewDTO>('/analytics/overview', (headers) =>
+      typedApi.GET('/analytics/overview', {
+        headers,
+        params: { query: params },
+      }),
+    ),
+
+  getAnalyticsSuppliers: (params?: { from?: string; to?: string }) =>
+    unwrapTypedCall<SupplierScorecardDTO[]>('/analytics/suppliers', (headers) =>
+      typedApi.GET('/analytics/suppliers', {
+        headers,
+        params: { query: params },
+      }),
+    ),
+
+  getSupplierScorecard: (supplierId: string, params?: { from?: string; to?: string }) =>
+    unwrapTypedCall<SupplierScorecardDTO>(
+      `/analytics/suppliers/${supplierId}/scorecard`,
+      (headers) =>
+        typedApi.GET('/analytics/suppliers/{id}/scorecard', {
+          headers,
+          params: { path: { id: supplierId }, query: params },
+        }),
+    ),
+
+  getAnalyticsAnomalies: (params?: { includeDismissed?: boolean }) =>
+    unwrapTypedCall<AnalyticsAnomaliesResponseDTO>('/analytics/anomalies', (headers) =>
+      typedApi.GET('/analytics/anomalies', {
+        headers,
+        params: { query: params },
+      }),
+    ),
+
+  dismissAnalyticsAnomaly: (anomalyKey: string, reason: string) =>
+    unwrapTypedCall<{ dismissed: boolean }>(
+      `/analytics/anomalies/${encodeURIComponent(anomalyKey)}/dismiss`,
+      (headers) =>
+        typedApi.POST('/analytics/anomalies/{id}/dismiss', {
+          headers,
+          params: { path: { id: encodeURIComponent(anomalyKey) } },
+          body: { reason },
+        }),
+    ),
 };

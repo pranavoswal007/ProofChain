@@ -46,7 +46,7 @@ export function RegisterPage() {
         blindReceiving: Boolean(res.user.blindReceiving),
         warehouseCanSeePrices: Boolean(res.user.warehouseCanSeePrices),
       });
-      navigate('/');
+      navigate('/dashboard');
     } catch (err) {
       setServerError(err instanceof ApiError ? err.message : 'Unable to register');
     }

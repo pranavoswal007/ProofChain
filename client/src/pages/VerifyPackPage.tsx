@@ -105,6 +105,22 @@ export function VerifyPackPage() {
                       : `Valid as of seq #${query.data.attestedValidAtSeq}; currently at chain head.`}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-slate-600 dark:text-slate-300">External Anchor Status</dt>
+                  <dd className="mt-0.5 font-medium text-slate-900 dark:text-slate-100">
+                    {query.data.anchorStatus?.anchored && query.data.anchorStatus.valid
+                      ? `Confirmed (epoch #${query.data.anchorStatus.epoch ?? 0} · through seq #${
+                          query.data.anchorStatus.anchoredSeq ?? 0
+                        }${
+                          query.data.anchorStatus.genTime
+                            ? ` at ${formatDateTimeOrgAndUtc(query.data.anchorStatus.genTime).utc}`
+                            : ''
+                        })`
+                      : query.data.anchorStatus?.status === 'pending'
+                        ? 'Pending external TSA timestamp confirmation'
+                        : 'Unanchored (awaiting external Merkle anchor batch)'}
+                  </dd>
+                </div>
               </dl>
 
               {query.data.packHashMatch !== null && (

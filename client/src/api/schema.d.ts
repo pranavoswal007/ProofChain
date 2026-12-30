@@ -1086,6 +1086,80 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/purchase-orders/{id}/evidence-packs/{packId}/bundle': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Download self-contained Evidence Pack ZIP bundle (manifest.json, PDF, original files) for offline verify:pack (Admin, Manager) */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+          packId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description ZIP bundle download */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/purchase-orders/{id}/evidence-packs/{packId}/refresh-anchor': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Refresh external anchor proof onto an existing Evidence Pack (Admin, Manager) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+          packId: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Updated Evidence Pack anchor status and attestation */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/purchase-orders/{id}/status': {
     parameters: {
       query?: never;
@@ -1658,6 +1732,59 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/evidence/{id}/erase': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Erase evidence media under privacy/PII policy, retain a tombstone marker, and log EVIDENCE_ERASED */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': {
+            reason: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Evidence file erased and tombstone recorded */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': {
+              success?: boolean;
+              data?: {
+                evidenceId?: string;
+                /** @enum {string} */
+                status?: 'erased';
+                /** Format: date-time */
+                erasedAt?: string;
+              };
+            };
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/evidence/{id}/file': {
     parameters: {
       query?: never;
@@ -2086,6 +2213,8 @@ export interface paths {
           'application/json': {
             /** @enum {string} */
             type: 'credit_note' | 'replacement' | 'refund' | 'rejected';
+            /** @enum {string} */
+            faultParty: 'supplier' | 'carrier' | 'internal' | 'none';
             amount?: number;
             taxRateBps?: number;
             lineTaxRates?: {
@@ -3162,6 +3291,268 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/anchors/now': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Trigger an immediate per-org Merkle anchor batch (Admin only) */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Anchor batch created or no changes since last anchor */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/purchase-orders/{id}/anchor/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Verify external anchor inclusion, Ed25519 signature, and RFC 3161 TSA receipt for a PO */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Anchor verification result */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/analytics/overview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** KPI overview metrics for Admin and Manager */
+    get: {
+      parameters: {
+        query?: {
+          from?: string;
+          to?: string;
+          supplierId?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Analytics overview KPIs */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/analytics/suppliers': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Ranked supplier scorecards for Admin and Manager */
+    get: {
+      parameters: {
+        query?: {
+          from?: string;
+          to?: string;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Supplier ranking and scorecards */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/analytics/suppliers/{id}/scorecard': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Detailed single-supplier scorecard with shrinkage breakdown */
+    get: {
+      parameters: {
+        query?: {
+          from?: string;
+          to?: string;
+        };
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Supplier scorecard breakdown */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/analytics/anomalies': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Rule-based delivery and evidence anomaly indicators */
+    get: {
+      parameters: {
+        query?: {
+          includeDismissed?: boolean;
+        };
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Anomaly list with evidence links */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/analytics/anomalies/{id}/dismiss': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Dismiss a rule-based anomaly indicator with an audit reason */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          'application/json': {
+            reason: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Anomaly dismissed */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3197,10 +3588,12 @@ export interface components {
       variant: 'internal' | 'shareable';
       integrityValid: boolean;
       /** @enum {string} */
-      status: 'pending' | 'ready' | 'failed';
+      status: 'pending' | 'processing' | 'ready' | 'failed';
       packSha256?: string | null;
       attestedValidAtSeq: number;
       attestedHeadHash: string;
+      /** @enum {string} */
+      anchorStatus?: 'anchored' | 'unanchored';
       manifestCount?: number;
       /** Format: date-time */
       generatedAt: string;
@@ -3289,6 +3682,11 @@ export interface components {
         updatedAt?: string;
       };
       notes?: string;
+      fulfillmentSummary?: {
+        orderedUnits: number;
+        receivedGoodUnits: number;
+        fillRatio: number;
+      };
       integrityStatus?: components['schemas']['IntegrityStatus'];
       ledgerHead?: {
         seq?: number | null;

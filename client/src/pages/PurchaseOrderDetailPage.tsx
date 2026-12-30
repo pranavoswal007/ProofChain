@@ -6,6 +6,7 @@ import {
   ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   useCloseReceiving,
@@ -15,17 +16,20 @@ import {
   usePOEvidencePacks,
   usePOVerify,
   usePurchaseOrder,
+  useRefreshPackAnchor,
   useShipments,
 } from '@/api/hooks';
 import { apiClient, type EvidencePackManifestDTO } from '@/api/client';
+import { AnchorAttestationCard } from '@/components/disputes/AnchorAttestationCard';
 import { IntegrityGateBanner } from '@/components/disputes/IntegrityGateBanner';
-import { useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Skeleton } from '@/components/ui/Skeleton';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { useAuth } from '@/context/AuthContext';
 import { formatCurrency, formatDate, formatDateTime } from '@/lib/utils';
+
+const ShipmentFillBox3D = lazy(() => import('@/components/three/ShipmentFillBox3D'));
 
 export function PurchaseOrderDetailPage() {
   const { id } = useParams();
@@ -40,6 +44,7 @@ export function PurchaseOrderDetailPage() {
   const verifyQuery = usePOVerify(id, canManage);
   const packsQuery = usePOEvidencePacks(id, canManage);
   const createPackMut = useCreateEvidencePack(id ?? '');
+  const refreshPackAnchorMut = useRefreshPackAnchor(id ?? '');
   const [packVariant, setPackVariant] = useState<'internal' | 'shareable'>('internal');
   const [packError, setPackError] = useState<string | null>(null);
   const [manifestModal, setManifestModal] = useState<EvidencePackManifestDTO | null>(null);
@@ -338,6 +343,48 @@ export function PurchaseOrderDetailPage() {
         </Card>
       </div>
 
+      {/* Shipment 3D Fill Box — STRICTLY gated on server-provided fulfillmentSummary (omitted for blind/prices-hidden Warehouse) */}
+      {po.fulfillmentSummary && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Fulfilment Volume Visual</CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 items-center gap-6 sm:grid-cols-12">
+            <div className="space-y-2 sm:col-span-6">
+              <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                <span className="tabular-nums font-semibold">
+                  {po.fulfillmentSummary.receivedGoodUnits}
+                </span>{' '}
+                of{' '}
+                <span className="tabular-nums font-semibold">
+                  {po.fulfillmentSummary.orderedUnits}
+                </span>{' '}
+                good units received (
+                <span className="tabular-nums font-semibold">
+                  {Math.round(po.fulfillmentSummary.fillRatio * 100)}%
+                </span>
+                )
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Reflects cumulative non-damaged deliveries against Purchase Order baseline.
+              </p>
+            </div>
+            <div className="sm:col-span-6">
+              <Suspense fallback={<Skeleton className="h-40 w-full" />}>
+                <ShipmentFillBox3D
+                  fillRatio={po.fulfillmentSummary.fillRatio}
+                  orderedUnits={po.fulfillmentSummary.orderedUnits}
+                  receivedGoodUnits={po.fulfillmentSummary.receivedGoodUnits}
+                />
+              </Suspense>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* External Anchor Verification Card (Admin / Manager) */}
+      {canManage && <AnchorAttestationCard poId={po._id} userRole={user?.role} />}
+
       {/* Evidence Packs Card (Admin / Manager) */}
       {canManage && (
         <Card>
@@ -474,6 +521,19 @@ export function PurchaseOrderDetailPage() {
                         >
                           Verify Page →
                         </Link>
+                        {p.anchorStatus !== 'anchored' && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={refreshPackAnchorMut.isPending}
+                            onClick={() => void refreshPackAnchorMut.mutateAsync(p.packId)}
+                          >
+                            {refreshPackAnchorMut.isPending
+                              ? 'Refreshing…'
+                              : 'Refresh anchor proof'}
+                          </Button>
+                        )}
                       </div>
                     )}
                   </div>

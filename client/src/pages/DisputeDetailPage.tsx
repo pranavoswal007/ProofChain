@@ -30,6 +30,7 @@ import {
   useShareDisputeComment,
   useShipmentEvidence,
 } from '@/api/hooks';
+import { AnchorAttestationCard } from '@/components/disputes/AnchorAttestationCard';
 import { CommentComposer } from '@/components/disputes/CommentComposer';
 import { EvidenceTimeline, type TimelineFilter } from '@/components/disputes/EvidenceTimeline';
 import { IntegrityGateBanner } from '@/components/disputes/IntegrityGateBanner';
@@ -825,15 +826,18 @@ export function DisputeDetailPage() {
 
           {/* Verify Ledger Integrity + Optional Demo Controls */}
           {poId && (
-            <VerifyIntegrityPanel
-              poId={poId}
-              disputeId={dispute._id}
-              isDemoPo={Boolean(poObj?.isDemo)}
-              verifyData={verifyQuery.data}
-              isFetching={verifyQuery.isFetching}
-              onVerify={() => void verifyQuery.refetch()}
-              timelineItems={timelineQuery.data?.items}
-            />
+            <>
+              <VerifyIntegrityPanel
+                poId={poId}
+                disputeId={dispute._id}
+                isDemoPo={Boolean(poObj?.isDemo)}
+                verifyData={verifyQuery.data}
+                isFetching={verifyQuery.isFetching}
+                onVerify={() => void verifyQuery.refetch()}
+                timelineItems={timelineQuery.data?.items}
+              />
+              <AnchorAttestationCard poId={poId} userRole={user?.role} />
+            </>
           )}
 
           {/* Comment Composer */}
@@ -884,6 +888,7 @@ export function DisputeDetailPage() {
               } else {
                 await resolveMut.mutateAsync({
                   type: payload.type,
+                  faultParty: payload.faultParty,
                   amount: payload.amount,
                   taxRateBps: payload.taxRateBps,
                   supplierAgreed: payload.supplierAgreed,

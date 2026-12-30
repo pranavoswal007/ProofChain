@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  BarChart3,
   ClipboardCheck,
   FilePlus2,
   LayoutDashboard,
@@ -23,7 +24,21 @@ interface CommandItem {
 }
 
 const COMMANDS: CommandItem[] = [
-  { id: 'dash', label: 'Go to Dashboard', hint: 'Overview & KPIs', to: '/', icon: LayoutDashboard },
+  {
+    id: 'dash',
+    label: 'Go to Dashboard',
+    hint: 'Overview & KPIs',
+    to: '/dashboard',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'analytics',
+    label: 'Analytics & Scorecards',
+    hint: 'KPIs, supplier scores, anomalies',
+    to: '/analytics',
+    icon: BarChart3,
+    roles: ['Admin', 'Manager'],
+  },
   {
     id: 'pos',
     label: 'Purchase Orders',

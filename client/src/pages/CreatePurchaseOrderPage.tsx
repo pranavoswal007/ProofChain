@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { useFieldArray, useForm } from 'react-hook-form';
+import { useFieldArray, useForm, type Resolver } from 'react-hook-form';
 import { Link, useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 import { ApiError } from '@/api/client';
@@ -49,7 +49,7 @@ export function CreatePurchaseOrderPage() {
     handleSubmit,
     formState: { errors, isSubmitting },
   } = useForm<CreatePoForm>({
-    resolver: zodResolver(createPoSchema),
+    resolver: zodResolver(createPoSchema) as Resolver<CreatePoForm>,
     defaultValues: {
       poNumber: `PO-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
       supplierId: '',
