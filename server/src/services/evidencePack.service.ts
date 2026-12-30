@@ -8,6 +8,7 @@ import { cloudinary, isCloudinaryConfigured } from '../config/cloudinary';
 import { env } from '../config/env';
 import {
   Dispute,
+  DistributedLock,
   Event,
   EVENT_VISIBILITY_MAP,
   Evidence,
@@ -21,10 +22,12 @@ import {
   type IEvidencePackManifestEntry,
 } from '../models';
 import { conflict, notFound } from '../utils/AppError';
-import { GENESIS_PREV_HASH, sha256 } from '../utils/crypto';
+import { GENESIS_PREV_HASH } from '../utils/crypto';
 import { createPdfDocument } from '../utils/pdfLoader';
 import { getUploadsRoot } from '../utils/uploadsPath';
+import { buildStoredZipBuffer } from '../utils/zip';
 import { appendEvent, verifyChain } from './ledger.service';
+import { getAnchorSnapshotForPack } from './anchor.service';
 import { formatMinorUnitsEnIn } from './report.service';
 import { requireIntegrityClearedOrAcked } from './security.service';
 import { resolveEventVisibility } from './dispute.service';
@@ -32,11 +35,28 @@ import { summarizeLedgerEvent } from './timeline.service';
 
 export const MAX_PACK_PHOTOS = 25;
 export const MAX_PACK_IMAGE_BYTES = 25 * 1024 * 1024; // 25 MB cumulative source images
+export const DEFAULT_PACK_TIMEOUT_MS = 45_000;
+const PACK_WORKER_LOCK_NAME = 'evidence-pack-worker';
+
+export interface PackGenerationOptions {
+  owner?: string;
+  timeoutMs?: number;
+  maxPhotos?: number;
+  maxImageBytes?: number;
+  /** Internal test hook to simulate slow PDF synthesis for timeout testing */
+  testDelayMs?: number;
+}
 
 function sanitizeFilenameForVariant(
-  ev: Pick<IEvidence, 'type' | 'signatureRole' | 'signatureRefused' | 'mimeType' | 'filename'>,
+  ev: Pick<
+    IEvidence,
+    'type' | 'signatureRole' | 'signatureRefused' | 'mimeType' | 'filename' | 'erasedAt'
+  >,
   variant: EvidencePackVariant,
 ): string {
+  if (ev.erasedAt) {
+    return 'Erased evidence tombstone';
+  }
   if (
     ev.type === 'signature' &&
     ev.signatureRole === 'driver' &&
@@ -52,6 +72,9 @@ function sanitizeFilenameForVariant(
 
 async function readStoredBufferForPdf(ev: IEvidence): Promise<Buffer | null> {
   // Always prefer preview key for HEIC or images that generated a JPEG preview; PDFKit supports JPEG & PNG only
+  if (ev.erasedAt) {
+    return null;
+  }
   const preferredKey = ev.previewStorageKey ?? ev.storageKey;
   if (preferredKey) {
     const absPath = path.join(getUploadsRoot(), preferredKey);
@@ -117,6 +140,7 @@ export async function createEvidencePackJob(params: {
   poId: string;
   userId: string;
   variant?: EvidencePackVariant;
+  autoStart?: boolean;
 }) {
   const po = await PurchaseOrder.findOne({ _id: params.poId, orgId: params.orgId }).lean();
   if (!po) throw notFound('PurchaseOrder');
@@ -153,8 +177,10 @@ export async function createEvidencePackJob(params: {
     createdBy: mongoose.isValidObjectId(params.userId) ? params.userId : undefined,
   });
 
-  // Trigger background PDF generation
-  void generateEvidencePackPdf(pack.packId).catch(() => undefined);
+  // Trigger PDF generation immediately unless queued explicitly (e.g. serverless tick/test queue)
+  if (params.autoStart !== false) {
+    void generateEvidencePackPdf(pack.packId).catch(() => undefined);
+  }
 
   return {
     packId: pack.packId,
@@ -166,26 +192,185 @@ export async function createEvidencePackJob(params: {
   };
 }
 
+async function acquirePackWorkerLock(owner: string, leaseMs = 60_000): Promise<number | null> {
+  try {
+    await DistributedLock.updateOne(
+      { name: PACK_WORKER_LOCK_NAME },
+      {
+        $setOnInsert: {
+          name: PACK_WORKER_LOCK_NAME,
+          owner: null,
+          fence: 0,
+          expiresAt: new Date(0),
+        },
+      },
+      { upsert: true },
+    );
+  } catch {
+    // Concurrent insert
+  }
+
+  const doc = await DistributedLock.findOneAndUpdate(
+    {
+      name: PACK_WORKER_LOCK_NAME,
+      $expr: {
+        $or: [{ $eq: ['$owner', owner] }, { $lte: ['$expiresAt', '$$NOW'] }],
+      },
+    },
+    [
+      {
+        $set: {
+          owner,
+          fence: { $add: ['$fence', 1] },
+          expiresAt: { $add: ['$$NOW', leaseMs] },
+        },
+      },
+    ],
+    { new: true, updatePipeline: true },
+  ).lean();
+
+  if (!doc || doc.owner !== owner) return null;
+  return doc.fence;
+}
+
+async function releasePackWorkerLock(owner: string, fence: number): Promise<void> {
+  await DistributedLock.updateOne(
+    { name: PACK_WORKER_LOCK_NAME, owner, fence },
+    { $set: { owner: null, expiresAt: new Date(0) } },
+  );
+}
+
 const inFlightPackGenerations = new Map<string, Promise<IEvidencePack>>();
 
-export async function generateEvidencePackPdf(packId: string): Promise<IEvidencePack> {
+export async function generateEvidencePackPdf(
+  packId: string,
+  options: PackGenerationOptions = {},
+): Promise<IEvidencePack> {
   const existingPromise = inFlightPackGenerations.get(packId);
   if (existingPromise) {
     return existingPromise;
   }
-  const run = executeEvidencePackPdf(packId).finally(() => {
+
+  const owner = options.owner ?? `pack-worker-${crypto.randomUUID()}`;
+  const run = (async () => {
+    let fence: number | null = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      fence = await acquirePackWorkerLock(owner);
+      if (fence !== null) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    if (fence === null) {
+      throw conflict('Evidence pack worker queue is busy; try again shortly');
+    }
+
+    try {
+      const claimed = await EvidencePack.findOneAndUpdate(
+        { packId, status: { $in: ['pending', 'failed'] } },
+        {
+          $set: {
+            status: 'processing',
+            claimedBy: owner,
+            lockedUntil: new Date(
+              Date.now() + (options.timeoutMs ?? DEFAULT_PACK_TIMEOUT_MS) + 5_000,
+            ),
+          },
+          $inc: { attempts: 1 },
+        },
+        { new: true },
+      );
+
+      if (!claimed) {
+        const current = await EvidencePack.findOne({ packId });
+        if (!current) throw notFound('EvidencePack');
+        return current;
+      }
+
+      return await executeEvidencePackPdfWithTimeout(packId, options);
+    } finally {
+      await releasePackWorkerLock(owner, fence);
+    }
+  })().finally(() => {
     inFlightPackGenerations.delete(packId);
   });
+
   inFlightPackGenerations.set(packId, run);
   return run;
 }
 
-async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
+/**
+ * Claims and processes queued Evidence Pack jobs strictly one at a time via DistributedLock.
+ */
+export async function processPendingEvidencePackQueue(
+  options: PackGenerationOptions & { maxJobs?: number } = {},
+): Promise<{ processed: number; failed: number }> {
+  const maxJobs = options.maxJobs ?? 5;
+  let processed = 0;
+  let failed = 0;
+  for (let i = 0; i < maxJobs; i += 1) {
+    const nextPending = await EvidencePack.findOne({ status: 'pending' })
+      .sort({ createdAt: 1 })
+      .select('packId')
+      .lean();
+    if (!nextPending) break;
+    const res = await generateEvidencePackPdf(nextPending.packId, options);
+    if (res.status === 'failed') {
+      failed += 1;
+    } else if (res.status === 'ready') {
+      processed += 1;
+    }
+  }
+  return { processed, failed };
+}
+
+async function executeEvidencePackPdfWithTimeout(
+  packId: string,
+  options: PackGenerationOptions = {},
+): Promise<IEvidencePack> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_PACK_TIMEOUT_MS;
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    return await Promise.race([
+      executeEvidencePackPdf(packId, options),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Evidence pack generation timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+      }),
+    ]);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Failed to generate evidence pack';
+    const updated = await EvidencePack.findOneAndUpdate(
+      { packId },
+      {
+        $set: {
+          status: 'failed',
+          errorMessage: message,
+        },
+        $unset: { lockedUntil: 1 },
+      },
+      { new: true },
+    );
+    return updated ?? (await EvidencePack.findOne({ packId }).orFail());
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function executeEvidencePackPdf(
+  packId: string,
+  options: PackGenerationOptions = {},
+): Promise<IEvidencePack> {
   const pack = await EvidencePack.findOne({ packId });
   if (!pack) throw notFound('EvidencePack');
   if (pack.status === 'ready') return pack;
 
+  if (options.testDelayMs && options.testDelayMs > 0) {
+    await new Promise((r) => setTimeout(r, options.testDelayMs));
+  }
+
   try {
+    const maxPhotos = options.maxPhotos ?? MAX_PACK_PHOTOS;
+    const maxImageBytes = options.maxImageBytes ?? MAX_PACK_IMAGE_BYTES;
     const [po, org, shipments, disputes, rawEvents] = await Promise.all([
       PurchaseOrder.findOne({ _id: pack.poId, orgId: pack.orgId })
         .populate('supplierId', 'name')
@@ -218,15 +403,13 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
         : allEvidences;
 
     // Enforce caps on embedded photo count and cumulative image size
-    const photoCandidates = filteredEvidences.filter((ev) => ev.type === 'photo');
-    if (photoCandidates.length > MAX_PACK_PHOTOS) {
-      throw conflict(
-        `Evidence pack photo cap exceeded (${photoCandidates.length} > ${MAX_PACK_PHOTOS})`,
-      );
+    const photoCandidates = filteredEvidences.filter((ev) => ev.type === 'photo' && !ev.erasedAt);
+    if (photoCandidates.length > maxPhotos) {
+      throw conflict(`Evidence pack photo cap exceeded (${photoCandidates.length} > ${maxPhotos})`);
     }
     const cumulativePhotoBytes = photoCandidates.reduce((s, e) => s + (e.sizeBytes ?? 0), 0);
-    if (cumulativePhotoBytes > MAX_PACK_IMAGE_BYTES) {
-      throw conflict('Evidence pack cumulative photo size exceeds 25 MB cap');
+    if (cumulativePhotoBytes > maxImageBytes) {
+      throw conflict('Evidence pack cumulative photo size exceeds cap');
     }
 
     const evMap = new Map(allEvidences.map((e) => [e._id.toString(), e]));
@@ -292,7 +475,11 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
       filename: sanitizeFilenameForVariant(ev, pack.variant),
       sha256: ev.sha256,
       type: ev.type,
+      status: ev.erasedAt ? 'erased' : 'present',
     }));
+
+    const anchorSnapshot = await getAnchorSnapshotForPack(pack.orgId, pack.poId);
+    const resolvedAnchorStatus = anchorSnapshot.status;
 
     const loadedImages = new Map<string, Buffer>();
     for (const ev of filteredEvidences) {
@@ -309,175 +496,183 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
 
     const doc = await createPdfDocument({ margin: 48, size: 'A4', bufferPages: true });
 
-    const pdfBuffer = await new Promise<Buffer>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      doc.on('data', (c: Buffer) => chunks.push(c));
-      doc.on('end', () => resolve(Buffer.concat(chunks)));
-      doc.on('error', reject);
-
-      if (!pack.integrityValid) {
-        doc.on('pageAdded', () => {
-          stampIntegrityFailedWatermark(doc);
-          doc.y = 54;
-        });
-        stampIntegrityFailedWatermark(doc);
-        doc.y = 54;
-      }
-
-      // Cover Page
-      doc.fontSize(20).fillColor('#0f172a').text('ProofChain Evidence Pack');
-      doc
-        .fontSize(11)
-        .fillColor('#4f46e5')
-        .text(
-          pack.variant === 'shareable'
-            ? 'Variant: Shareable (Supplier-Safe Redacted Edition)'
-            : 'Variant: Internal Audit (Complete Verification Edition)',
-        );
-      doc.moveDown(0.8);
-
-      doc
-        .fontSize(10)
-        .fillColor('#1e293b')
-        .text(`Pack ID: ${pack.packId}`)
-        .text(`Purchase Order: ${po.poNumber}`)
-        .text(`Supplier: ${supName}`)
-        .text(`Organization: ${org?.name ?? 'ProofChain'}`)
-        .text(`Generated At (UTC): ${pack.generatedAt.toISOString()}`)
-        .text(
-          `Ledger Chain Status at Generation: ${pack.integrityValid ? 'VALID' : 'INTEGRITY CHECK FAILED'}`,
-        )
-        .text(`Attested Chain Head: seq #${pack.attestedValidAtSeq} (${pack.attestedHeadHash})`);
-      doc.moveDown(0.8);
-
-      doc.image(qrBuffer, doc.x, doc.y, { width: 96, height: 96 });
-      doc
-        .fontSize(9)
-        .fillColor('#475569')
-        .text(`Public Verification URL:\n${verifyUrl}`, doc.x + 112, doc.y + 20, { width: 360 });
-      doc.moveDown(6.5);
-
-      // Shipments & Discrepancies
-      doc.fontSize(14).fillColor('#0f172a').text('Deliveries & Discrepancies');
-      doc.moveDown(0.4);
-      for (const s of shipments) {
-        doc
-          .fontSize(10)
-          .fillColor('#1e293b')
-          .text(
-            `Delivery ${s.deliveryNo} · Received ${s.receivedAt.toISOString()} · Final: ${s.isFinalDelivery ? 'Yes' : 'No'}`,
-          );
-        for (const li of s.lineItems) {
-          doc
-            .fontSize(9)
-            .fillColor('#475569')
-            .text(`  • ${li.sku}: Received ${li.receivedQty}, Damaged ${li.damagedQty ?? 0}`);
-        }
-      }
-      doc.moveDown(0.6);
-
-      for (const d of disputes) {
-        const inclTax =
-          d.financialImpactInclTax && d.financialImpactInclTax > 0
-            ? d.financialImpactInclTax
-            : d.financialImpact;
-        doc
-          .fontSize(10)
-          .fillColor('#9f1239')
-          .text(
-            `Dispute (${d.status}) · Ex-Tax ${formatMinorUnitsEnIn(d.financialImpact, currency)} · Incl-Tax ${formatMinorUnitsEnIn(inclTax, currency)}`,
-          );
-      }
-
-      // Evidence Manifest & Embedded Media
-      doc.addPage();
-      doc.fontSize(14).fillColor('#0f172a').text(`Evidence Manifest (${manifest.length} files)`);
-      doc.moveDown(0.5);
-
-      for (const ev of filteredEvidences) {
-        const label = sanitizeFilenameForVariant(ev, pack.variant);
-        doc.fontSize(10).fillColor('#0f172a').text(`${label} [${ev.type}]`);
-        doc.fontSize(8.5).fillColor('#475569').text(`Original SHA-256: ${ev.sha256}`);
-
-        if (pack.variant === 'internal') {
-          if (ev.exif?.device || ev.exif?.gps) {
-            doc
-              .fontSize(8.5)
-              .fillColor('#475569')
-              .text(
-                `EXIF: ${ev.exif.device ? `Device=${ev.exif.device} ` : ''}${
-                  ev.exif.gps ? `GPS=(${ev.exif.gps.lat}, ${ev.exif.gps.lng})` : ''
-                }`,
-              );
-          }
-          if ((ev.suspiciousFlags ?? []).length > 0) {
-            doc
-              .fontSize(8.5)
-              .fillColor('#b45309')
-              .text(`Flags: ${ev.suspiciousFlags.map((f) => f.code).join(', ')}`);
-          }
-        }
-
-        const imgBuf = loadedImages.get(ev._id.toString());
-        if (imgBuf) {
-          try {
-            if (doc.y > 580) doc.addPage();
-            doc.image(imgBuf, { fit: [240, 150] });
-            doc.moveDown(0.4);
-          } catch {
-            // Skip invalid binary buffers cleanly
-          }
-        }
-        doc.moveDown(0.5);
-        if (doc.y > 720) doc.addPage();
-      }
-
-      // Timeline section
-      doc.addPage();
-      doc.fontSize(14).fillColor('#0f172a').text('Audit Ledger Timeline');
-      doc.moveDown(0.5);
-      for (const line of timelineLines) {
-        doc
-          .fontSize(9)
-          .fillColor('#0f172a')
-          .text(`${line.indexLabel} · ${line.actorLabel} · ${line.timestamp}`);
-        doc.fontSize(9).fillColor('#334155').text(`  ${line.summary} (hash:${line.shortHash})`);
-        doc.moveDown(0.35);
-        if (doc.y > 740) doc.addPage();
-      }
-
-      // Embedded manifest.json summary section
-      doc.addPage();
-      doc.fontSize(14).fillColor('#0f172a').text('manifest.json');
-      doc.moveDown(0.4);
-      doc
-        .fontSize(8)
-        .fillColor('#334155')
-        .text(
-          JSON.stringify(
-            {
-              packId: pack.packId,
-              variant: pack.variant,
-              generatedAt: pack.generatedAt.toISOString(),
-              attestedValidAtSeq: pack.attestedValidAtSeq,
-              attestedHeadHash: pack.attestedHeadHash,
-              integrityValid: pack.integrityValid,
-              files: manifest,
-            },
-            null,
-            2,
-          ),
-        );
-
-      doc.end();
-    });
-
-    const packSha256 = sha256(pdfBuffer);
     const uploadsRoot = getUploadsRoot();
     const packsDir = path.join(uploadsRoot, 'packs', pack.orgId.toString());
     await fsPromises.mkdir(packsDir, { recursive: true });
     const storageKey = `packs/${pack.orgId.toString()}/${pack.packId}.pdf`;
-    await fsPromises.writeFile(path.join(uploadsRoot, storageKey), pdfBuffer);
+    const outputFilePath = path.join(uploadsRoot, storageKey);
+
+    const hashStream = crypto.createHash('sha256');
+    const writeStream = fs.createWriteStream(outputFilePath);
+
+    const pdfWriteFinished = new Promise<string>((resolve, reject) => {
+      doc.on('data', (c: Buffer) => {
+        hashStream.update(c);
+      });
+      writeStream.on('finish', () => resolve(hashStream.digest('hex')));
+      writeStream.on('error', reject);
+      doc.on('error', reject);
+      doc.pipe(writeStream);
+    });
+
+    if (!pack.integrityValid) {
+      doc.on('pageAdded', () => {
+        stampIntegrityFailedWatermark(doc);
+        doc.y = 54;
+      });
+      stampIntegrityFailedWatermark(doc);
+      doc.y = 54;
+    }
+
+    // Cover Page
+    doc.fontSize(20).fillColor('#0f172a').text('ProofChain Evidence Pack');
+    doc
+      .fontSize(11)
+      .fillColor('#4f46e5')
+      .text(
+        pack.variant === 'shareable'
+          ? 'Variant: Shareable (Supplier-Safe Redacted Edition)'
+          : 'Variant: Internal Audit (Complete Verification Edition)',
+      );
+    doc.moveDown(0.8);
+
+    doc
+      .fontSize(10)
+      .fillColor('#1e293b')
+      .text(`Pack ID: ${pack.packId}`)
+      .text(`Purchase Order: ${po.poNumber}`)
+      .text(`Supplier: ${supName}`)
+      .text(`Organization: ${org?.name ?? 'ProofChain'}`)
+      .text(`Generated At (UTC): ${pack.generatedAt.toISOString()}`)
+      .text(
+        `Ledger Chain Status at Generation: ${pack.integrityValid ? 'VALID' : 'INTEGRITY CHECK FAILED'}`,
+      )
+      .text(`Attested Chain Head: seq #${pack.attestedValidAtSeq} (${pack.attestedHeadHash})`);
+    doc.moveDown(0.8);
+
+    doc.image(qrBuffer, doc.x, doc.y, { width: 96, height: 96 });
+    doc
+      .fontSize(9)
+      .fillColor('#475569')
+      .text(`Public Verification URL:\n${verifyUrl}`, doc.x + 112, doc.y + 20, { width: 360 });
+    doc.moveDown(6.5);
+
+    // Shipments & Discrepancies
+    doc.fontSize(14).fillColor('#0f172a').text('Deliveries & Discrepancies');
+    doc.moveDown(0.4);
+    for (const s of shipments) {
+      doc
+        .fontSize(10)
+        .fillColor('#1e293b')
+        .text(
+          `Delivery ${s.deliveryNo} · Received ${s.receivedAt.toISOString()} · Final: ${s.isFinalDelivery ? 'Yes' : 'No'}`,
+        );
+      for (const li of s.lineItems) {
+        doc
+          .fontSize(9)
+          .fillColor('#475569')
+          .text(`  • ${li.sku}: Received ${li.receivedQty}, Damaged ${li.damagedQty ?? 0}`);
+      }
+    }
+    doc.moveDown(0.6);
+
+    for (const d of disputes) {
+      const inclTax =
+        d.financialImpactInclTax && d.financialImpactInclTax > 0
+          ? d.financialImpactInclTax
+          : d.financialImpact;
+      doc
+        .fontSize(10)
+        .fillColor('#9f1239')
+        .text(
+          `Dispute (${d.status}) · Ex-Tax ${formatMinorUnitsEnIn(d.financialImpact, currency)} · Incl-Tax ${formatMinorUnitsEnIn(inclTax, currency)}`,
+        );
+    }
+
+    // Evidence Manifest & Embedded Media
+    doc.addPage();
+    doc.fontSize(14).fillColor('#0f172a').text(`Evidence Manifest (${manifest.length} files)`);
+    doc.moveDown(0.5);
+
+    for (const ev of filteredEvidences) {
+      const label = sanitizeFilenameForVariant(ev, pack.variant);
+      doc.fontSize(10).fillColor('#0f172a').text(`${label} [${ev.type}]`);
+      doc.fontSize(8.5).fillColor('#475569').text(`Original SHA-256: ${ev.sha256}`);
+
+      if (pack.variant === 'internal') {
+        if (ev.exif?.device || ev.exif?.gps) {
+          doc
+            .fontSize(8.5)
+            .fillColor('#475569')
+            .text(
+              `EXIF: ${ev.exif.device ? `Device=${ev.exif.device} ` : ''}${
+                ev.exif.gps ? `GPS=(${ev.exif.gps.lat}, ${ev.exif.gps.lng})` : ''
+              }`,
+            );
+        }
+        if ((ev.suspiciousFlags ?? []).length > 0) {
+          doc
+            .fontSize(8.5)
+            .fillColor('#b45309')
+            .text(`Flags: ${ev.suspiciousFlags.map((f) => f.code).join(', ')}`);
+        }
+      }
+
+      const imgBuf = loadedImages.get(ev._id.toString());
+      if (imgBuf) {
+        try {
+          if (doc.y > 580) doc.addPage();
+          doc.image(imgBuf, { fit: [240, 150] });
+          doc.moveDown(0.4);
+        } catch {
+          // Skip invalid binary buffers cleanly
+        }
+      }
+      doc.moveDown(0.5);
+      if (doc.y > 720) doc.addPage();
+    }
+
+    // Timeline section
+    doc.addPage();
+    doc.fontSize(14).fillColor('#0f172a').text('Audit Ledger Timeline');
+    doc.moveDown(0.5);
+    for (const line of timelineLines) {
+      doc
+        .fontSize(9)
+        .fillColor('#0f172a')
+        .text(`${line.indexLabel} · ${line.actorLabel} · ${line.timestamp}`);
+      doc.fontSize(9).fillColor('#334155').text(`  ${line.summary} (hash:${line.shortHash})`);
+      doc.moveDown(0.35);
+      if (doc.y > 740) doc.addPage();
+    }
+
+    // Embedded manifest.json summary section
+    doc.addPage();
+    doc.fontSize(14).fillColor('#0f172a').text('manifest.json');
+    doc.moveDown(0.4);
+    doc
+      .fontSize(8)
+      .fillColor('#334155')
+      .text(
+        JSON.stringify(
+          {
+            packId: pack.packId,
+            variant: pack.variant,
+            generatedAt: pack.generatedAt.toISOString(),
+            attestedValidAtSeq: pack.attestedValidAtSeq,
+            attestedHeadHash: pack.attestedHeadHash,
+            integrityValid: pack.integrityValid,
+            files: manifest,
+            anchorAttestation: anchorSnapshot,
+          },
+          null,
+          2,
+        ),
+      );
+
+    doc.end();
+
+    const packSha256 = await pdfWriteFinished;
 
     const updated = await EvidencePack.findOneAndUpdate(
       { _id: pack._id },
@@ -487,7 +682,10 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
           packSha256,
           storageKey,
           manifest,
+          anchorStatus: resolvedAnchorStatus,
+          anchorAttestation: anchorSnapshot,
         },
+        $unset: { lockedUntil: 1 },
       },
       { new: true },
     );
@@ -517,6 +715,7 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
           status: 'failed',
           errorMessage: err instanceof Error ? err.message : 'Failed to generate evidence pack',
         },
+        $unset: { lockedUntil: 1 },
       },
       { new: true },
     );
@@ -525,6 +724,8 @@ async function executeEvidencePackPdf(packId: string): Promise<IEvidencePack> {
 }
 
 export async function listPoEvidencePacks(orgId: string, poId: string) {
+  const po = await PurchaseOrder.findOne({ _id: poId, orgId }).select('_id').lean();
+  if (!po) throw notFound('PurchaseOrder');
   const packs = await EvidencePack.find({ orgId, poId }).sort({ generatedAt: -1 }).limit(20).lean();
   return packs.map((p) => ({
     packId: p.packId,
@@ -534,6 +735,12 @@ export async function listPoEvidencePacks(orgId: string, poId: string) {
     packSha256: p.packSha256 ?? null,
     attestedValidAtSeq: p.attestedValidAtSeq,
     attestedHeadHash: p.attestedHeadHash,
+    anchorStatus:
+      p.anchorStatus ??
+      ((p.anchorAttestation as { batch?: unknown; leaf?: unknown } | null)?.batch &&
+      (p.anchorAttestation as { batch?: unknown; leaf?: unknown } | null)?.leaf
+        ? 'anchored'
+        : 'unanchored'),
     manifestCount: (p.manifest ?? []).length,
     generatedAt: p.generatedAt.toISOString(),
     errorMessage: p.errorMessage ?? null,
@@ -551,9 +758,55 @@ export async function getEvidencePackStatus(orgId: string, poId: string, packId:
     packSha256: pack.packSha256 ?? null,
     attestedValidAtSeq: pack.attestedValidAtSeq,
     attestedHeadHash: pack.attestedHeadHash,
+    anchorStatus:
+      pack.anchorStatus ??
+      ((pack.anchorAttestation as { batch?: unknown; leaf?: unknown } | null)?.batch &&
+      (pack.anchorAttestation as { batch?: unknown; leaf?: unknown } | null)?.leaf
+        ? 'anchored'
+        : 'unanchored'),
     manifest: pack.manifest,
+    anchorAttestation: pack.anchorAttestation ?? null,
     generatedAt: pack.generatedAt.toISOString(),
     errorMessage: pack.errorMessage ?? null,
+  };
+}
+
+export async function refreshEvidencePackAnchorProof(params: {
+  orgId: string;
+  poId: string;
+  packId: string;
+  actorId: string;
+}) {
+  const pack = await EvidencePack.findOne({
+    orgId: params.orgId,
+    poId: params.poId,
+    packId: params.packId,
+  });
+  if (!pack) throw notFound('EvidencePack');
+
+  const snapshot = await getAnchorSnapshotForPack(pack.orgId, pack.poId);
+  pack.anchorStatus = snapshot.status;
+  pack.anchorAttestation = snapshot as unknown as Record<string, unknown>;
+  await pack.save();
+
+  await appendEvent({
+    orgId: pack.orgId,
+    chainId: pack.poId,
+    intentId: `pack-anchor-refresh-${pack.packId}-${Date.now()}`,
+    type: 'PACK_ANCHOR_REFRESHED',
+    actor: params.actorId,
+    payload: {
+      packId: pack.packId,
+      anchorStatus: snapshot.status,
+      batchEpoch: snapshot.batch?.epoch ?? null,
+      batchRoot: snapshot.batch?.root ?? null,
+    },
+  });
+
+  return {
+    packId: pack.packId,
+    anchorStatus: snapshot.status,
+    anchorAttestation: snapshot,
   };
 }
 
@@ -569,4 +822,106 @@ export async function getEvidencePackPdfBuffer(orgId: string, poId: string, pack
   }
   const buffer = await fsPromises.readFile(absPath);
   return { pack, buffer };
+}
+
+async function readStoredOriginalBuffer(ev: IEvidence): Promise<Buffer | null> {
+  if (ev.erasedAt) {
+    return null;
+  }
+  if (ev.storageKey) {
+    const absPath = path.join(getUploadsRoot(), ev.storageKey);
+    if (fs.existsSync(absPath)) {
+      return fsPromises.readFile(absPath);
+    }
+  }
+  if (ev.cloudinaryPublicId && isCloudinaryConfigured) {
+    try {
+      const signedUrl = cloudinary.url(ev.cloudinaryPublicId, {
+        type: 'authenticated',
+        sign_url: true,
+        expires_at: Math.floor(Date.now() / 1000) + 120,
+        secure: true,
+      });
+      const resp = await fetch(signedUrl);
+      if (resp.ok) {
+        return Buffer.from(await resp.arrayBuffer());
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function getEvidencePackBundleZip(orgId: string, poId: string, packId: string) {
+  const pack = await EvidencePack.findOne({ orgId, poId, packId }).lean();
+  if (!pack) throw notFound('EvidencePack');
+  if (pack.status !== 'ready' || !pack.storageKey) {
+    throw conflict('Evidence pack is not ready for download yet');
+  }
+
+  const pdfPath = path.join(getUploadsRoot(), pack.storageKey);
+  if (!fs.existsSync(pdfPath)) {
+    throw notFound('EvidencePackFile');
+  }
+  const pdfBuffer = await fsPromises.readFile(pdfPath);
+
+  const manifestEntries = pack.manifest ?? [];
+  const evIds = manifestEntries.map((m) => m.evidenceId);
+  const evidences = await Evidence.find({ _id: { $in: evIds }, orgId }).lean();
+  const evById = new Map(evidences.map((e) => [e._id.toString(), e]));
+
+  const manifestPayload = {
+    packId: pack.packId,
+    variant: pack.variant,
+    generatedAt: pack.generatedAt.toISOString(),
+    attestedValidAtSeq: pack.attestedValidAtSeq,
+    attestedHeadHash: pack.attestedHeadHash,
+    integrityValid: pack.integrityValid,
+    files: manifestEntries,
+    anchorAttestation: pack.anchorAttestation ?? null,
+  };
+
+  const zipEntries: Array<{ name: string; data: Buffer }> = [
+    {
+      name: 'manifest.json',
+      data: Buffer.from(JSON.stringify(manifestPayload, null, 2), 'utf8'),
+    },
+    {
+      name: `proofchain-pack-${pack.variant}-${pack.packId}.pdf`,
+      data: pdfBuffer,
+    },
+  ];
+
+  const usedNames = new Set<string>(zipEntries.map((e) => e.name));
+  for (const entry of manifestEntries) {
+    if (entry.status === 'erased') continue;
+    const ev = evById.get(entry.evidenceId);
+    if (!ev) continue;
+    const buf = await readStoredOriginalBuffer(ev as unknown as IEvidence);
+    if (!buf) continue;
+    const entryName = usedNames.has(entry.filename)
+      ? `${entry.evidenceId}-${entry.filename}`
+      : entry.filename;
+    usedNames.add(entryName);
+    zipEntries.push({ name: entryName, data: buf });
+  }
+
+  return {
+    pack,
+    zipBuffer: buildStoredZipBuffer(zipEntries),
+  };
+}
+
+export async function getEvidencePackFileStream(orgId: string, poId: string, packId: string) {
+  const pack = await EvidencePack.findOne({ orgId, poId, packId }).lean();
+  if (!pack) throw notFound('EvidencePack');
+  if (pack.status !== 'ready' || !pack.storageKey) {
+    throw conflict('Evidence pack is not ready for download yet');
+  }
+  const absPath = path.join(getUploadsRoot(), pack.storageKey);
+  if (!fs.existsSync(absPath)) {
+    throw notFound('EvidencePackFile');
+  }
+  return { pack, absPath, stream: fs.createReadStream(absPath) };
 }

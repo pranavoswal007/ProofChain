@@ -35,7 +35,7 @@ const supplierPortalActionSchema = z.object({
   ]),
   responderName: z.string().trim().min(2, 'Responder name is required').max(120),
   attested: z.literal(true, {
-    errorMap: () => ({ message: 'Attestation confirmation is required' }),
+    message: 'Attestation confirmation is required',
   }),
   contestReasonCode: z
     .enum([

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'http';
 import mongoose from 'mongoose';
 import { createApp } from './app';
 import { connectDB } from './config/db';
+import { validateProductionBootGuards } from './config/prodGuards';
 import { sweepPendingDisputeIntents } from './services/dispute.service';
 
 let cachedApp: ReturnType<typeof createApp> | null = null;
@@ -53,6 +54,7 @@ export default async function vercelHandler(
   req: IncomingMessage & { url?: string },
   res: ServerResponse,
 ): Promise<void> {
+  validateProductionBootGuards();
   req.url = normalizeRewrittenApiUrl(req.url);
   const pathname = new URL(req.url, 'http://localhost').pathname;
 

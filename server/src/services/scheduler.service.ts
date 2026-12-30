@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import mongoose from 'mongoose';
 import { env } from '../config/env';
 import {
   Dispute,
@@ -10,10 +11,12 @@ import {
 } from '../models';
 import { emitDisputeEvent } from '../sockets';
 import { enqueueEncryptedOutboxEmail, processDueOutboxEmails } from './emailOutbox.service';
-import { appendEvent, verifyChain } from './ledger.service';
+import { retryDuePendingAnchors, triggerOrgAnchor } from './anchor.service';
+import { processPendingEvidencePackQueue } from './evidencePack.service';
+import { appendEvent, verifyChain, type VerifyChainResult } from './ledger.service';
 import { recomputePaymentHold, sweepPendingDisputeIntents } from './dispute.service';
 import { createStructuredNotification } from './notification.service';
-import { recordIntegrityFailureDetected } from './security.service';
+import { recordIntegrityFailureDetected, recordIntegritySweepTimeout } from './security.service';
 
 const SLA_SCHEDULER_LOCK_NAME = 'sla-scheduler';
 const DEFAULT_LEASE_MS = 30_000;
@@ -70,7 +73,7 @@ export async function acquireLock(
         },
       },
     ],
-    { new: true },
+    { new: true, updatePipeline: true },
   ).lean();
 
   if (!doc || doc.owner !== owner) return null;
@@ -105,7 +108,7 @@ export async function renewLock(
         },
       },
     ],
-    { new: true },
+    { new: true, updatePipeline: true },
   ).lean();
 
   return Boolean(updated);
@@ -247,6 +250,22 @@ export async function syncIntegritySweepJobs(now: Date = new Date()): Promise<vo
       },
       { upsert: true },
     );
+
+    const anchorKey = `anchor-org:${org._id.toString()}:${utcDay}`;
+    await ScheduledJob.updateOne(
+      { jobKey: anchorKey },
+      {
+        $setOnInsert: {
+          jobKey: anchorKey,
+          orgId: org._id,
+          jobType: 'anchor_org',
+          status: 'pending',
+          attempts: 0,
+          runAfter: now,
+        },
+      },
+      { upsert: true },
+    );
   }
 }
 
@@ -277,7 +296,9 @@ export interface SchedulerTickResult {
   escalationsTriggered: number;
   windowNoticesTriggered: number;
   integritySweepsRun: number;
+  integrityPosChecked: number;
   integrityFailuresFound: number;
+  integrityTimeoutsCount: number;
   digestSummariesEmitted: number;
   reclaimedStaleJobs: number;
 }
@@ -296,6 +317,9 @@ export async function runSchedulerTick(
     catchUpCap?: number;
     leaseMs?: number;
     jobLockMs?: number;
+    maxIntegrityPosPerRun?: number;
+    perPoTimeoutMs?: number;
+    verifyPoFn?: (poId: mongoose.Types.ObjectId) => Promise<VerifyChainResult>;
     /** Optional hook invoked after claiming a job & before committing effects (for deterministic concurrency/pause testing) */
     onJobClaimed?: (ctx: { jobId: string; owner: string; fence: number }) => Promise<void>;
   } = {},
@@ -305,6 +329,9 @@ export async function runSchedulerTick(
   const catchUpCap = options.catchUpCap ?? 25;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   const jobLockMs = options.jobLockMs ?? 15_000;
+  const maxIntegrityPosPerRun = options.maxIntegrityPosPerRun ?? 100;
+  const perPoTimeoutMs = options.perPoTimeoutMs ?? 5_000;
+  const verifyPoFn = options.verifyPoFn ?? ((poId) => verifyChain(poId));
 
   const lease = await acquireLock(SLA_SCHEDULER_LOCK_NAME, owner, leaseMs);
   if (!lease) {
@@ -316,7 +343,9 @@ export async function runSchedulerTick(
       escalationsTriggered: 0,
       windowNoticesTriggered: 0,
       integritySweepsRun: 0,
+      integrityPosChecked: 0,
       integrityFailuresFound: 0,
+      integrityTimeoutsCount: 0,
       digestSummariesEmitted: 0,
       reclaimedStaleJobs: 0,
     };
@@ -327,7 +356,9 @@ export async function runSchedulerTick(
   let escalationsTriggered = 0;
   let windowNoticesTriggered = 0;
   let integritySweepsRun = 0;
+  let integrityPosChecked = 0;
   let integrityFailuresFound = 0;
+  let integrityTimeoutsCount = 0;
   let digestSummariesEmitted = 0;
   let reclaimedStaleJobs = 0;
   const orgWarningDigests = new Map<string, string[]>();
@@ -338,6 +369,8 @@ export async function runSchedulerTick(
     await syncDeliveryWindowJobs(now);
     await syncIntegritySweepJobs(now);
     await processDueOutboxEmails(now).catch(() => undefined);
+    await retryDuePendingAnchors(now).catch(() => undefined);
+    await processPendingEvidencePackQueue({ owner, maxJobs: 2 }).catch(() => undefined);
 
     // Find candidate due jobs oldest-first (cap prevents backlog stampede on cold wake-up)
     const candidates = await ScheduledJob.find({
@@ -514,30 +547,106 @@ export async function runSchedulerTick(
           }
         } else if (claimedJob.jobType === 'integrity_sweep') {
           const thirtyDaysAgo = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-          const posToAudit = await PurchaseOrder.find({
+          const cursorPoId =
+            typeof claimedJob.meta?.cursorPoId === 'string' &&
+            mongoose.isValidObjectId(claimedJob.meta.cursorPoId)
+              ? new mongoose.Types.ObjectId(claimedJob.meta.cursorPoId)
+              : null;
+
+          const baseScopeFilter: Record<string, unknown> = {
             orgId: claimedJob.orgId,
             $or: [
               { status: { $in: ['Open', 'Partially Received', 'Received'] } },
               { status: 'Closed', updatedAt: { $gte: thirtyDaysAgo } },
             ],
-          })
+          };
+
+          const batchQuery: Record<string, unknown> = cursorPoId
+            ? { ...baseScopeFilter, _id: { $gt: cursorPoId } }
+            : baseScopeFilter;
+
+          const posToAudit = await PurchaseOrder.find(batchQuery)
             .select('_id orgId')
+            .sort({ _id: 1 })
+            .limit(maxIntegrityPosPerRun)
             .lean();
 
           integritySweepsRun += 1;
+          let lastProcessedId: mongoose.Types.ObjectId | null = cursorPoId;
+
           for (const poDoc of posToAudit) {
-            const check = await verifyChain(poDoc._id);
-            if (!check.valid) {
-              integrityFailuresFound += 1;
-              await recordIntegrityFailureDetected({
-                orgId: poDoc.orgId,
-                poId: poDoc._id,
-                brokenAtIndex: check.brokenAtIndex,
-                reason: check.reason ?? 'Scheduled nightly chain verification mismatch',
-                eventType: 'SCHEDULED_INTEGRITY_SWEEP_FAILED',
-              });
+            integrityPosChecked += 1;
+            let poTimer: NodeJS.Timeout | null = null;
+            try {
+              const check = await Promise.race([
+                verifyPoFn(poDoc._id),
+                new Promise<never>((_resolve, reject) => {
+                  poTimer = setTimeout(() => {
+                    reject(new Error('PO_VERIFY_TIMEOUT'));
+                  }, perPoTimeoutMs);
+                }),
+              ]);
+              if (!check.valid) {
+                integrityFailuresFound += 1;
+                await recordIntegrityFailureDetected({
+                  orgId: poDoc.orgId,
+                  poId: poDoc._id,
+                  brokenAtIndex: check.brokenAtIndex,
+                  observedHeadHash: check.observedHeadHash,
+                  reason: check.reason ?? 'Scheduled nightly chain verification mismatch',
+                  eventType: 'SCHEDULED_INTEGRITY_SWEEP_FAILED',
+                });
+              }
+            } catch (err) {
+              if (err instanceof Error && err.message === 'PO_VERIFY_TIMEOUT') {
+                integrityTimeoutsCount += 1;
+                await recordIntegritySweepTimeout({
+                  orgId: poDoc.orgId,
+                  poId: poDoc._id,
+                  timeoutMs: perPoTimeoutMs,
+                });
+              } else {
+                throw err;
+              }
+            } finally {
+              if (poTimer) clearTimeout(poTimer);
             }
+            // Always advance cursor past processed or timed-out PO
+            lastProcessedId = poDoc._id;
           }
+
+          const hasMorePos =
+            posToAudit.length === maxIntegrityPosPerRun && lastProcessedId
+              ? Boolean(
+                  await PurchaseOrder.exists({
+                    ...baseScopeFilter,
+                    _id: { $gt: lastProcessedId },
+                  }),
+                )
+              : false;
+
+          if (hasMorePos && lastProcessedId) {
+            await ScheduledJob.findOneAndUpdate(
+              { _id: claimedJob._id, status: 'running', lastFence: lease.fence },
+              {
+                $set: {
+                  status: 'pending',
+                  meta: {
+                    ...(claimedJob.meta ?? {}),
+                    cursorPoId: lastProcessedId.toString(),
+                  },
+                },
+                $unset: { lockedUntil: 1 },
+              },
+            );
+            processedJobs += 1;
+            continue;
+          }
+        } else if (claimedJob.jobType === 'anchor_org') {
+          await triggerOrgAnchor({
+            orgId: claimedJob.orgId.toString(),
+            now,
+          });
         }
 
         const committed = await completeClaimedJob(
@@ -594,7 +703,9 @@ export async function runSchedulerTick(
     escalationsTriggered,
     windowNoticesTriggered,
     integritySweepsRun,
+    integrityPosChecked,
     integrityFailuresFound,
+    integrityTimeoutsCount,
     digestSummariesEmitted,
     reclaimedStaleJobs,
   };
@@ -616,4 +727,19 @@ export function stopSlaSchedulerInterval(): void {
     clearInterval(schedulerInterval);
     schedulerInterval = null;
   }
+}
+
+/**
+ * Releases any distributed locks currently held by this process (`boot-<pid>` / `cron-<pid>`)
+ * during graceful shutdown so a restarted worker can take over immediately without waiting
+ * for full lease expiry.
+ */
+export async function releaseProcessLeasesOnShutdown(): Promise<number> {
+  if (mongoose.connection.readyState !== 1) return 0;
+  const prefixes = [`boot-${process.pid}`, `cron-${process.pid}`];
+  const res = await DistributedLock.updateMany(
+    { owner: { $in: prefixes } },
+    { $set: { owner: null, expiresAt: new Date(0) } },
+  );
+  return res.modifiedCount ?? 0;
 }

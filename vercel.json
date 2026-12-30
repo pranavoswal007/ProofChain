@@ -1,11 +1,6 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build --workspace=client",
   "outputDirectory": "client/dist",
-  "functions": {
-    "api/index.ts": {
-      "maxDuration": 30
-    }
-  },
   "headers": [
     {
       "source": "/supplier",
@@ -87,7 +82,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; connect-src 'self' ws: wss:; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; connect-src 'self' https://*.onrender.com wss://*.onrender.com ws: wss:; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         },
         {
           "key": "X-Frame-Options",
@@ -103,7 +98,15 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "/api/index?__pc_path=:path*"
+      "destination": "https://REPLACE_WITH_RENDER_API_HOST.onrender.com/api/:path*"
+    },
+    {
+      "source": "/socket.io/:path*",
+      "destination": "https://REPLACE_WITH_RENDER_API_HOST.onrender.com/socket.io/:path*"
+    },
+    {
+      "source": "/.well-known/:path*",
+      "destination": "https://REPLACE_WITH_RENDER_API_HOST.onrender.com/.well-known/:path*"
     },
     {
       "source": "/supplier",

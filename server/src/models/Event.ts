@@ -9,6 +9,7 @@ export const EVENT_TYPES = [
   'EVIDENCE_UPLOADED',
   'EVIDENCE_REVALIDATED',
   'EVIDENCE_VOIDED',
+  'EVIDENCE_ERASED',
   'DRIVER_SIGNATURE_REFUSED',
   'LOW_PHOTO_COUNT_EXPLAINED',
   'DISPUTE_OPENED',
@@ -37,6 +38,7 @@ export const EVENT_TYPES = [
   'DISPUTE_ESCALATED',
   'DISPUTE_RESOLVED',
   'PACK_GENERATED',
+  'PACK_ANCHOR_REFRESHED',
   'DEMO_TAMPER_APPLIED',
   'DEMO_TAMPER_RESTORED',
 ] as const;
@@ -55,6 +57,7 @@ export const EVENT_VISIBILITY_MAP: Readonly<Record<string, 'internal' | 'shared'
   EVIDENCE_UPLOADED: 'shared', // Refined at read-time via evidence.shareWithSupplier
   EVIDENCE_REVALIDATED: 'internal',
   EVIDENCE_VOIDED: 'internal',
+  EVIDENCE_ERASED: 'shared',
   DRIVER_SIGNATURE_REFUSED: 'shared',
   LOW_PHOTO_COUNT_EXPLAINED: 'internal',
   DISPUTE_OPENED: 'shared',
@@ -83,6 +86,7 @@ export const EVENT_VISIBILITY_MAP: Readonly<Record<string, 'internal' | 'shared'
   DISPUTE_ESCALATED: 'shared',
   DISPUTE_RESOLVED: 'shared',
   PACK_GENERATED: 'internal',
+  PACK_ANCHOR_REFRESHED: 'internal',
   DEMO_TAMPER_APPLIED: 'internal',
   DEMO_TAMPER_RESTORED: 'internal',
 };
@@ -97,6 +101,7 @@ export const WAREHOUSE_ALLOWED_EVENT_TYPES: ReadonlySet<string> = new Set([
   'SHIPMENT_RECEIVED_SUBMITTED',
   'EVIDENCE_UPLOADED',
   'EVIDENCE_VOIDED',
+  'EVIDENCE_ERASED',
   'DRIVER_SIGNATURE_REFUSED',
   'LOW_PHOTO_COUNT_EXPLAINED',
 ]);

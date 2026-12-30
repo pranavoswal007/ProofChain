@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { env } from '../config/env';
+import { env, getLedgerSecretForKeyId } from '../config/env';
 
 /**
  * Produces deterministic JSON with recursively sorted keys so hashing
@@ -65,12 +65,14 @@ export function computeEventHash(params: {
   payload: Record<string, unknown>;
   timestamp: string;
   actor: string;
+  secret?: string;
 }): string {
   const canonicalShipmentId = params.shipmentId ? String(params.shipmentId) : 'null';
   const canonicalTimestamp = new Date(params.timestamp).toISOString();
   const serializedPayload = canonicalJson(params.payload);
+  const signingSecret = params.secret ?? getLedgerSecretForKeyId(params.keyId) ?? env.LEDGER_SECRET;
   return hmacSha256(
     `${params.keyId}:${params.chainId}:${params.seq}:${params.type}:${canonicalShipmentId}:${params.prevHash}:${serializedPayload}:${canonicalTimestamp}:${params.actor}`,
-    env.LEDGER_SECRET,
+    signingSecret,
   );
 }

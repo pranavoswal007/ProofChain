@@ -7,6 +7,7 @@ import { EvidenceCard } from '@/components/wizard/EvidenceCard';
 import { SignaturePad } from '@/components/wizard/SignaturePad';
 import { AuthProvider, getInMemoryToken, useAuth } from '@/context/AuthContext';
 import { formatCurrency, parseMajorCurrencyToMinorUnits } from '@/lib/utils';
+import { MAX_CLIENT_EVIDENCE_BYTES } from '@/lib/socketConfig';
 import {
   cleanupExpiredOtherUserDrafts,
   clearWizardDraft,
@@ -630,5 +631,9 @@ describe('Client Wizard Logic, Money Formatting, Signatures, Voiding & Offline A
     saveWizardDraft('org1', 'u1', draft);
     const reloaded = loadWizardDraft('org1', 'u1');
     expect(reloaded?.lowPhotoReason).toBe('Camera unavailable at loading bay 3');
+  });
+
+  it('H.1 #5c: MAX_CLIENT_EVIDENCE_BYTES matches the unified 25 MB upload ceiling', () => {
+    expect(MAX_CLIENT_EVIDENCE_BYTES).toBe(25 * 1024 * 1024);
   });
 });

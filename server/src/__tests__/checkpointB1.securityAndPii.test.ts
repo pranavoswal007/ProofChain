@@ -14,6 +14,7 @@ import {
   SecurityEvent,
 } from '../models';
 import { runSeed } from '../scripts/seed';
+import { registerUser } from '../services/auth.service';
 import { verifyChain } from '../services/ledger.service';
 import { erasePartyPii } from '../services/party.service';
 import { summarizeLedgerEvent } from '../services/timeline.service';
@@ -128,6 +129,7 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
       .set('Authorization', `Bearer ${s.managerToken}`)
       .send({
         type: 'credit_note',
+        faultParty: 'supplier',
         amount: 8000000,
         supplierAgreed: true, // client claims supplier agreed, but NO accept event exists in ledger
         closingNote: 'Closed unilaterally',
@@ -143,6 +145,7 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
       .set('Authorization', `Bearer ${s.managerToken}`)
       .send({
         type: 'credit_note',
+        faultParty: 'supplier',
         amount: 8000000,
         managerAttested: true,
       });
@@ -153,6 +156,7 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
       .set('Authorization', `Bearer ${s.managerToken}`)
       .send({
         type: 'credit_note',
+        faultParty: 'supplier',
         amount: 8000000,
         managerAttested: true,
         managerAttestationReason: 'Signed vendor credit email confirmation PDF #991',
@@ -179,7 +183,7 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
     const res = await request(app)
       .post(`/api/v1/disputes/${s.disputeId}/resolve`)
       .set('Authorization', `Bearer ${s.managerToken}`)
-      .send({ type: 'credit_note', amount: 8000000 });
+      .send({ type: 'credit_note', faultParty: 'supplier', amount: 8000000 });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('INTEGRITY_GATE_BLOCKED');
   });
@@ -247,7 +251,7 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
     const resolveRes = await request(app)
       .post(`/api/v1/disputes/${s.disputeId}/resolve`)
       .set('Authorization', `Bearer ${s.managerToken}`)
-      .send({ type: 'credit_note', amount: 8000000 });
+      .send({ type: 'credit_note', faultParty: 'supplier', amount: 8000000 });
     expect(resolveRes.status).toBe(200);
   });
 
@@ -551,16 +555,101 @@ describe('Patch B.1: Resolution Derivation, Integrity Gating, Supplier Templates
     expect(supApiRes.headers['cache-control']).toBe('no-store');
   });
 
-  it('B.1 #12: seed script refuses to run when NODE_ENV=production unless ALLOW_PROD_SEED=true', async () => {
+  it('H.1 #3: single root vercel.json proxies /api, /socket.io, and /.well-known to Render with archived single-host copy', () => {
+    const vercelPath = path.resolve(process.cwd(), '../vercel.json');
+    const vercelCfg = JSON.parse(fs.readFileSync(vercelPath, 'utf8')) as {
+      headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
+      rewrites: Array<{ source: string; destination: string }>;
+    };
+
+    expect(
+      vercelCfg.rewrites.some(
+        (r) => r.source === '/api/:path*' && r.destination.includes('.onrender.com/api/:path*'),
+      ),
+    ).toBe(true);
+    expect(
+      vercelCfg.rewrites.some(
+        (r) =>
+          r.source === '/socket.io/:path*' &&
+          r.destination.includes('.onrender.com/socket.io/:path*'),
+      ),
+    ).toBe(true);
+    expect(
+      vercelCfg.rewrites.some(
+        (r) =>
+          r.source === '/.well-known/:path*' &&
+          r.destination.includes('.onrender.com/.well-known/:path*'),
+      ),
+    ).toBe(true);
+
+    for (const supRoute of ['/supplier', '/supplier.html', '/portal/:path*']) {
+      const rule = vercelCfg.headers.find((h) => h.source === supRoute);
+      expect(rule).toBeDefined();
+      const map = Object.fromEntries(rule!.headers.map((h) => [h.key.toLowerCase(), h.value]));
+      expect(map['content-security-policy']).toContain("frame-ancestors 'none'");
+      expect(map['referrer-policy']).toBe('no-referrer');
+      expect(map['x-robots-tag']).toContain('noindex');
+      expect(map['cache-control']).toContain('no-store');
+    }
+
+    const legacyArchive = path.resolve(process.cwd(), '../docs/archive/vercel.single-host.json');
+    expect(fs.existsSync(legacyArchive)).toBe(true);
+    expect(fs.existsSync(path.resolve(process.cwd(), '../vercel.render.json'))).toBe(false);
+  });
+
+  it('H.1 #7a: seed script refuses NODE_ENV=production unless BOTH ALLOW_PROD_SEED=true and DEMO_MODE=true are set', async () => {
     const prevEnv = process.env.NODE_ENV;
-    const prevFlag = process.env.ALLOW_PROD_SEED;
+    const prevSeed = process.env.ALLOW_PROD_SEED;
+    const prevDemo = process.env.DEMO_MODE;
     process.env.NODE_ENV = 'production';
     delete process.env.ALLOW_PROD_SEED;
+    delete process.env.DEMO_MODE;
     try {
-      await expect(runSeed()).rejects.toThrow(/Refusing to run destructive seed/i);
+      await expect(runSeed()).rejects.toThrow(/Refusing to run destructive demo seed/i);
+
+      process.env.ALLOW_PROD_SEED = 'true';
+      process.env.DEMO_MODE = 'false';
+      await expect(runSeed()).rejects.toThrow(/BOTH ALLOW_PROD_SEED=true and DEMO_MODE=true/i);
     } finally {
       process.env.NODE_ENV = prevEnv;
-      if (prevFlag !== undefined) process.env.ALLOW_PROD_SEED = prevFlag;
+      if (prevSeed !== undefined) process.env.ALLOW_PROD_SEED = prevSeed;
+      else delete process.env.ALLOW_PROD_SEED;
+      if (prevDemo !== undefined) process.env.DEMO_MODE = prevDemo;
+      else delete process.env.DEMO_MODE;
+    }
+  });
+
+  it('H.1 #7b: production registration blocks DemoPass123! and @proofchain.demo credentials', async () => {
+    const prevEnv = process.env.NODE_ENV;
+    const prevDemo = process.env.DEMO_MODE;
+    const prevSeed = process.env.ALLOW_PROD_SEED;
+    process.env.NODE_ENV = 'production';
+    process.env.DEMO_MODE = 'false';
+    delete process.env.ALLOW_PROD_SEED;
+    try {
+      await expect(
+        registerUser({
+          orgName: 'Prod Org',
+          name: 'Blocked User',
+          email: 'realadmin@acme.com',
+          password: 'DemoPass123!',
+        }),
+      ).rejects.toThrow(/Demo credentials/i);
+
+      await expect(
+        registerUser({
+          orgName: 'Prod Org',
+          name: 'Demo Email User',
+          email: 'hacker@proofchain.demo',
+          password: 'StrongUniquePassword#2026',
+        }),
+      ).rejects.toThrow(/Demo credentials/i);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevDemo !== undefined) process.env.DEMO_MODE = prevDemo;
+      else delete process.env.DEMO_MODE;
+      if (prevSeed !== undefined) process.env.ALLOW_PROD_SEED = prevSeed;
+      else delete process.env.ALLOW_PROD_SEED;
     }
   });
 });

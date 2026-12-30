@@ -220,7 +220,8 @@ export function requireRole(...allowedRoles: UserRole[]) {
 }
 
 /**
- * Enforces timing-safe X-Internal-Secret header on /internal/tick (never accepts user JWTs).
+ * Enforces timing-safe X-Internal-Secret header on POST /api/v1/internal/tick
+ * (never accepts user JWTs or legacy aliases such as X-Internal-Tick-Secret).
  * Returns 404 when INTERNAL_TICK_SECRET is unset.
  */
 export function requireInternalSecret(req: Request, _res: Response, next: NextFunction) {

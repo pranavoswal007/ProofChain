@@ -3,13 +3,19 @@ import mongoose from 'mongoose';
 import multer from 'multer';
 import { ZodError } from 'zod';
 import { env } from '../config/env';
+import { logger, reportTrackedError, sanitizeUrlForLog } from '../config/logger';
 import { AppError } from '../utils/AppError';
 
 export function notFoundHandler(req: Request, _res: Response, next: NextFunction) {
   next(new AppError(`Route ${req.method} ${req.originalUrl} not found`, 404, 'ROUTE_NOT_FOUND'));
 }
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
+export function errorHandler(
+  err: unknown,
+  req: Request & { id?: unknown },
+  res: Response,
+  _next: NextFunction,
+) {
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({
       success: false,
@@ -36,6 +42,16 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   if (err instanceof multer.MulterError) {
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({
+        success: false,
+        error: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message:
+            'File exceeds the 25 MB maximum upload limit. Please compress or choose a smaller file.',
+        },
+      });
+    }
     return res.status(400).json({
       success: false,
       error: {
@@ -83,9 +99,15 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
   }
 
   const message = err instanceof Error ? err.message : 'Unexpected server error';
+  const context = {
+    requestId: typeof req.id === 'string' ? req.id : undefined,
+    method: req.method,
+    path: sanitizeUrlForLog(req.originalUrl),
+  };
   if (env.NODE_ENV !== 'test') {
-    console.error('[UnhandledError]', err);
+    logger.error({ err, ...context }, 'Unhandled server error');
   }
+  reportTrackedError(err, context);
 
   return res.status(500).json({
     success: false,

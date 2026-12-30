@@ -7,6 +7,7 @@ import { computeClientTaxBreakdown } from '@/lib/sla';
 import { formatCurrency, formatMajorInputEnIn, parseMajorCurrencyToMinorUnits } from '@/lib/utils';
 
 type ResolutionChoice = 'credit_note' | 'replacement' | 'refund' | 'rejected';
+type FaultPartyChoice = 'supplier' | 'carrier' | 'internal' | 'none';
 
 export function ResolutionDialog({
   open,
@@ -36,6 +37,7 @@ export function ResolutionDialog({
   onSubmit: (payload: {
     mode: 'propose' | 'resolve';
     type: ResolutionChoice;
+    faultParty: FaultPartyChoice;
     taxRateBps: number;
     amount: number;
     replacementQty?: number;
@@ -53,6 +55,9 @@ export function ResolutionDialog({
 
   const [type, setType] = useState<ResolutionChoice>(
     (dispute.proposedResolution?.type as ResolutionChoice | undefined) ?? 'credit_note',
+  );
+  const [faultParty, setFaultParty] = useState<FaultPartyChoice>(
+    type === 'rejected' ? 'none' : 'supplier',
   );
   const [taxRateBps, setTaxRateBps] = useState<number>(initialTaxBps);
   const [customAmountRupees, setCustomAmountRupees] = useState<string>(() =>
@@ -113,6 +118,7 @@ export function ResolutionDialog({
     await onSubmit({
       mode,
       type,
+      faultParty,
       taxRateBps,
       amount: parsedAmountMinor,
       ...(type === 'replacement'
@@ -185,8 +191,13 @@ export function ResolutionDialog({
                 onChange={(e) => {
                   const next = e.target.value as ResolutionChoice;
                   setType(next);
-                  if (next === 'rejected') setCustomAmountRupees('0');
-                  else setCustomAmountRupees(String(taxInfo.totalInclTax / 100));
+                  if (next === 'rejected') {
+                    setFaultParty('none');
+                    setCustomAmountRupees('0');
+                  } else {
+                    if (faultParty === 'none') setFaultParty('supplier');
+                    setCustomAmountRupees(String(taxInfo.totalInclTax / 100));
+                  }
                 }}
                 className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
@@ -196,6 +207,28 @@ export function ResolutionDialog({
                 <option value="rejected">Reject Claim</option>
               </select>
             </div>
+
+            {mode === 'resolve' && (
+              <div>
+                <label
+                  htmlFor="resolution-fault-party"
+                  className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Fault Attribution (required for vendor scorecard)
+                </label>
+                <select
+                  id="resolution-fault-party"
+                  value={faultParty}
+                  onChange={(e) => setFaultParty(e.target.value as FaultPartyChoice)}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="supplier">Supplier</option>
+                  <option value="carrier">Carrier / Transit</option>
+                  <option value="internal">Internal / Warehouse</option>
+                  <option value="none">None (Claim Rejected)</option>
+                </select>
+              </div>
+            )}
 
             <div>
               <label

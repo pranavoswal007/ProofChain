@@ -29,6 +29,7 @@ import {
   resolveEventVisibility,
   sweepPendingDisputeIntents,
 } from './dispute.service';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import { enqueueEncryptedOutboxEmail } from './emailOutbox.service';
 import { attachEvidence } from './evidence.service';
 import { appendEvent, verifyChain } from './ledger.service';
@@ -798,6 +799,7 @@ export async function submitSupplierPortalAction(params: {
       nextStatus = 'Resolved';
       setUpdates.resolution = {
         type: dispute.proposedResolution.type,
+        faultParty: 'supplier',
         amount: dispute.proposedResolution.amount,
         amountExTax: dispute.proposedResolution.amountExTax,
         taxAmount: dispute.proposedResolution.taxAmount,
@@ -934,6 +936,8 @@ export async function submitSupplierPortalAction(params: {
     status: updated.status,
   });
 
+  await invalidateOrgAnalyticsCache(params.principal.orgId);
+
   return getSupplierPortalDispute(params.principal);
 }
 
@@ -968,6 +972,8 @@ export async function uploadSupplierCounterEvidence(params: {
     shareWithSupplier: true,
     uploadedByRole: 'Supplier',
   });
+
+  await invalidateOrgAnalyticsCache(params.principal.orgId);
 
   return {
     _id: evidence._id.toString(),

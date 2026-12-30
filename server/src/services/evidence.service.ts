@@ -18,10 +18,11 @@ import {
   type IEvidenceExif,
   type ISuspiciousFlag,
 } from '../models';
-import { badRequest, conflict, forbidden, notFound } from '../utils/AppError';
+import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/AppError';
 import { canonicalJson, sha256 } from '../utils/crypto';
 import { detectMagicBytes, isHeicOrHeif, isPngBuffer } from '../utils/magicBytes';
 import { getUploadsRoot } from '../utils/uploadsPath';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import { appendEvent } from './ledger.service';
 import { createExternalParty, createMutableNote, ensureUserParty } from './party.service';
 
@@ -508,6 +509,8 @@ export async function attachEvidence(
     },
   });
 
+  await invalidateOrgAnalyticsCache(orgId);
+
   return evidence;
 }
 
@@ -887,6 +890,106 @@ export async function voidDraftEvidence(
   return evidence;
 }
 
+/**
+ * PII erasure for evidence files: overwrites stored media with a tombstone payload,
+ * clears EXIF GPS/device/signer PII on the Evidence record, and logs EVIDENCE_ERASED
+ * (containing zero PII) so verification reports "erased" distinctly from "tampered".
+ */
+export async function eraseEvidenceFile(params: {
+  orgId: string;
+  evidenceId: string;
+  actorId: string;
+  reason: string;
+}) {
+  const evidence = await Evidence.findOne({ _id: params.evidenceId, orgId: params.orgId });
+  if (!evidence) throw notFound('Evidence');
+
+  const shipment = await Shipment.findOne({ _id: evidence.shipmentId, orgId: params.orgId })
+    .select('poId')
+    .lean();
+  if (!shipment) throw notFound('Shipment');
+
+  if (evidence.erasedAt) {
+    return {
+      evidenceId: evidence._id.toString(),
+      status: 'erased' as const,
+      erasedAt: evidence.erasedAt.toISOString(),
+    };
+  }
+
+  // Delete preview files and overwrite original local file with deterministic tombstone
+  if (evidence.previewStorageKey) {
+    await fsPromises
+      .rm(path.join(getUploadsRoot(), evidence.previewStorageKey), { force: true })
+      .catch(() => undefined);
+  }
+  if (evidence.storageKey) {
+    const absPath = path.join(getUploadsRoot(), evidence.storageKey);
+    await fsPromises.mkdir(path.dirname(absPath), { recursive: true });
+    const tombstone = JSON.stringify({
+      tombstone: true,
+      evidenceId: evidence._id.toString(),
+      status: 'erased',
+    });
+    await fsPromises.writeFile(absPath, tombstone, 'utf8');
+  }
+  if (isCloudinaryConfigured) {
+    for (const pubId of [evidence.cloudinaryPublicId, evidence.previewCloudinaryPublicId]) {
+      if (pubId) {
+        await cloudinary.uploader
+          .destroy(pubId, { type: 'authenticated', invalidate: true })
+          .catch(() => undefined);
+      }
+    }
+  }
+
+  const erasedAt = new Date();
+  await Evidence.updateOne(
+    { _id: evidence._id },
+    {
+      $set: {
+        erasedAt,
+        erasedBy: params.actorId,
+        erasedReason: params.reason.trim(),
+        filename: 'erased-evidence.tombstone',
+        mimeType: 'application/json',
+        sizeBytes: 0,
+      },
+      $unset: {
+        'exif.gps': 1,
+        'exif.device': 1,
+        signerName: 1,
+        refusalReason: 1,
+        previewUrl: 1,
+        previewStorageKey: 1,
+        previewCloudinaryPublicId: 1,
+        cloudinaryPublicId: 1,
+      },
+    },
+  );
+
+  await appendEvent({
+    orgId: params.orgId,
+    chainId: shipment.poId,
+    shipmentId: shipment._id,
+    intentId: `evidence-erased-${evidence._id.toString()}`,
+    type: 'EVIDENCE_ERASED',
+    actor: params.actorId,
+    payload: {
+      evidenceId: evidence._id.toString(),
+      shipmentId: shipment._id.toString(),
+      reasonCode: 'PII_ERASURE',
+      erasedAt: erasedAt.toISOString(),
+    },
+  });
+
+  return {
+    evidenceId: evidence._id.toString(),
+    status: 'erased' as const,
+    erasedAt: erasedAt.toISOString(),
+  };
+}
+
 export async function getEvidenceFileAccess(params: {
   evidenceId: string;
   principal: {
@@ -910,6 +1013,13 @@ export async function getEvidenceFileAccess(params: {
 
   if (evidence.orgId.toString() !== params.principal.orgId) {
     throw forbidden('You do not have access to evidence from another organization');
+  }
+
+  if (evidence.erasedAt) {
+    throw new AppError('Evidence file has been erased per PII policy', 410, 'EVIDENCE_ERASED', {
+      status: 'erased',
+      erasedAt: evidence.erasedAt.toISOString(),
+    });
   }
 
   if (params.principal.role === 'Warehouse') {

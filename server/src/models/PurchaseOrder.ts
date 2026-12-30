@@ -115,5 +115,6 @@ const purchaseOrderSchema = new Schema<IPurchaseOrder>(
 
 purchaseOrderSchema.index({ orgId: 1, poNumber: 1 }, { unique: true });
 purchaseOrderSchema.index({ orgId: 1, status: 1, expectedDeliveryDate: 1 });
+purchaseOrderSchema.index({ orgId: 1, supplierId: 1, status: 1 });
 
 export const PurchaseOrder = mongoose.model<IPurchaseOrder>('PurchaseOrder', purchaseOrderSchema);

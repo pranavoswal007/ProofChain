@@ -1,17 +1,14 @@
+@import './styles/tokens.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  :root {
-    color-scheme: light;
-  }
-  .dark {
-    color-scheme: dark;
-  }
-
   body {
     font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--pc-bg);
+    color: var(--pc-text);
   }
 
   *:focus-visible {
@@ -23,6 +20,37 @@
   font-variant-numeric: tabular-nums;
 }
 
+.pc-card-hover {
+  transition:
+    transform var(--pc-motion-fast) var(--pc-ease-out),
+    border-color var(--pc-motion-fast) var(--pc-ease-out),
+    box-shadow var(--pc-motion-fast) var(--pc-ease-out);
+}
+
+.pc-card-hover:hover {
+  transform: translateY(-2px);
+}
+
+@keyframes pc-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.pc-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(148, 163, 184, 0.14) 25%,
+    rgba(148, 163, 184, 0.28) 50%,
+    rgba(148, 163, 184, 0.14) 75%
+  );
+  background-size: 200% 100%;
+  animation: pc-shimmer 1.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -31,5 +59,13 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .pc-card-hover:hover {
+    transform: none;
+  }
+
+  .pc-skeleton-shimmer {
+    animation: none;
   }
 }

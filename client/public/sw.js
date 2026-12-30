@@ -1,7 +1,19 @@
 /* global self, caches, fetch, URL */
-// Versioned static app-shell cache ONLY — never caches /api/* or /uploads/*
-const CACHE_NAME = 'proofchain-shell-v2';
-const APP_SHELL_URLS = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+// Versioned static app-shell cache ONLY — never caches /api/*, /uploads/*, landing page /, or lazy 3D chunks
+const CACHE_NAME = 'proofchain-shell-v3';
+const APP_SHELL_URLS = ['/dashboard', '/index.html', '/manifest.webmanifest', '/icon.svg'];
+
+function isExcludedFromAppShellCache(pathname) {
+  return (
+    pathname === '/' ||
+    pathname.startsWith('/api/') ||
+    pathname.startsWith('/uploads/') ||
+    pathname.startsWith('/supplier') ||
+    pathname.startsWith('/portal') ||
+    pathname.startsWith('/verify/') ||
+    /three|HeroChain3D|ShipmentFillBox3D|LandingPage/i.test(pathname)
+  );
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_URLS)));
@@ -28,17 +40,14 @@ self.addEventListener('fetch', (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Never cache API calls, evidence streams, uploads, or non-GET requests
   if (
     request.method !== 'GET' ||
     url.origin !== self.location.origin ||
-    url.pathname.startsWith('/api/') ||
-    url.pathname.startsWith('/uploads/')
+    isExcludedFromAppShellCache(url.pathname)
   ) {
     return;
   }
 
-  // Only cache static shell & Vite asset chunks
   const isStaticAsset =
     APP_SHELL_URLS.includes(url.pathname) || url.pathname.startsWith('/assets/');
 

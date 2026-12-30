@@ -10,6 +10,7 @@ import {
   Organization,
   PurchaseOrder,
   Supplier,
+  type AssignableFaultParty,
   type DisputeStatus,
   type EventType,
   type IDispute,
@@ -21,6 +22,7 @@ import { emitDisputeEvent } from '../sockets';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/AppError';
 import { generateOpaqueToken, sha256 } from '../utils/crypto';
 import { buildPagination, formatPaginatedResponse } from '../utils/pagination';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import { enqueueEncryptedOutboxEmail } from './emailOutbox.service';
 import { appendEvent } from './ledger.service';
 import { createStructuredNotification } from './notification.service';
@@ -407,7 +409,7 @@ export async function listDisputes(
   ]);
 
   const result = formatPaginatedResponse<Record<string, unknown>>(
-    items as Array<Record<string, unknown>>,
+    items as unknown as Array<Record<string, unknown>>,
     total,
     pagination,
   );
@@ -543,6 +545,9 @@ export async function transitionDispute(params: {
     {
       $set: {
         status: params.to,
+        ...(params.to === 'Supplier Notified' && !current.notifiedAt
+          ? { notifiedAt: new Date() }
+          : {}),
         ...(params.extraSet ?? {}),
         ledgerIntent: {
           intentId,
@@ -607,6 +612,8 @@ export async function transitionDispute(params: {
     status: updated.status,
     version: updated.version,
   });
+
+  await invalidateOrgAnalyticsCache(params.orgId);
 
   return updated;
 }
@@ -833,6 +840,7 @@ export async function proposeDisputeResolution(params: {
     { $unset: { ledgerIntent: 1 } },
   );
   await recomputePaymentHold(current.poId, params.actorId);
+  await invalidateOrgAnalyticsCache(params.orgId);
   return updated;
 }
 
@@ -843,6 +851,7 @@ export async function resolveDispute(
   actorRole: UserRole,
   resolution: {
     type: ResolutionType;
+    faultParty: AssignableFaultParty;
     amount?: number;
     taxRateBps?: number;
     lineTaxRates?: Array<{ sku: string; taxRateBps: number }>;
@@ -964,6 +973,7 @@ export async function resolveDispute(
 
   const resolvedObj = {
     type: resolution.type,
+    faultParty: resolution.faultParty,
     amount: resolvedAmount,
     amountExTax: taxInfo.totalExTax,
     taxAmount: taxInfo.taxTotal,
@@ -1008,6 +1018,7 @@ export async function resolveDispute(
     },
     extraPayload: {
       resolutionType: resolution.type,
+      faultParty: resolution.faultParty,
       amount: resolvedAmount,
       amountExTax: taxInfo.totalExTax,
       taxAmount: taxInfo.taxTotal,

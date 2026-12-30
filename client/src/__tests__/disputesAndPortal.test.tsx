@@ -16,6 +16,7 @@ import {
   computeSlaDisplay,
   computeServerClockOffsetMs,
 } from '@/lib/sla';
+import { buildSocketConnectionConfig } from '@/lib/socketConfig';
 
 function makeAuthCtx(role: 'Admin' | 'Manager' | 'Warehouse'): ReturnType<typeof authMod.useAuth> {
   return {
@@ -563,5 +564,18 @@ describe('Checkpoint B: Dispute UI & Safety Checks', () => {
       fireEvent.click(screen.getByRole('button', { name: /Verify code/i }));
     });
     expect(verSpy).toHaveBeenCalledWith('482910');
+  });
+
+  it('H.1 #6c: buildSocketConnectionConfig uses Render VITE_SOCKET_URL with WebSocket+polling and falls back to HTTP polling through proxy when unset', () => {
+    const direct = buildSocketConnectionConfig('jwt-tok', 'https://proofchain-api.onrender.com/');
+    expect(direct.url).toBe('https://proofchain-api.onrender.com');
+    expect(direct.options.transports).toEqual(['websocket', 'polling']);
+    expect(direct.options.withCredentials).toBe(true);
+    expect(direct.options.auth).toEqual({ token: 'jwt-tok' });
+
+    const proxied = buildSocketConnectionConfig('jwt-tok', '');
+    expect(proxied.url).toBe('/');
+    expect(proxied.options.transports).toEqual(['polling']);
+    expect(proxied.options.withCredentials).toBe(true);
   });
 });

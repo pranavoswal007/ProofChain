@@ -67,6 +67,20 @@ test.describe('Production Preview Security, Headers & Core Flow E2E', () => {
     await page.evaluate(async () => {
       await navigator.serviceWorker?.ready;
     });
+    const swCachedUrls = await page.evaluate(async () => {
+      const names = await caches.keys();
+      const urls: string[] = [];
+      for (const name of names) {
+        const cache = await caches.open(name);
+        const reqs = await cache.keys();
+        urls.push(...reqs.map((r) => new URL(r.url).pathname));
+      }
+      return urls;
+    });
+    expect(swCachedUrls).not.toContain('/');
+    expect(
+      swCachedUrls.some((u) => /three-vendor|HeroChain3D|ShipmentFillBox3D|LandingPage/i.test(u)),
+    ).toBe(false);
     await page.reload();
     await expect(page.getByRole('button', { name: /PO-2026-1001/i })).toBeVisible();
 

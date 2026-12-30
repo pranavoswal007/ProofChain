@@ -203,6 +203,10 @@ export function summarizeLedgerEvent(
         : 'Note shared with supplier';
     case 'PACK_GENERATED':
       return 'Evidence Pack PDF generated';
+    case 'PACK_ANCHOR_REFRESHED':
+      return 'Evidence Pack external anchor proof refreshed';
+    case 'EVIDENCE_ERASED':
+      return 'Evidence file erased under privacy/PII policy (tombstone retained)';
     case 'DEMO_TAMPER_APPLIED':
       return 'Demo tamper simulation activated';
     case 'DEMO_TAMPER_RESTORED':

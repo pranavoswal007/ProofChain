@@ -123,6 +123,7 @@ export const verifyPOChain = asyncHandler(async (req: Request, res: Response) =>
       orgId: req.user!.orgId,
       poId: po._id,
       brokenAtIndex: verification.brokenAtIndex,
+      observedHeadHash: verification.observedHeadHash,
       reason: verification.reason ?? 'Chain verification mismatch',
     });
   }

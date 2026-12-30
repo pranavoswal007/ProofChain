@@ -22,7 +22,7 @@ export default defineConfig({
     },
     {
       command:
-        'DEMO_MODE=false NODE_ENV=production PORT=4001 CLIENT_URL=http://localhost:5174 node ../server/dist/index.js',
+        'ENFORCE_PROD_GUARDS=false DEMO_MODE=false NODE_ENV=production PORT=4001 CLIENT_URL=http://localhost:5174 node ../server/dist/index.js',
       url: 'http://localhost:4001/api/v1/health',
       reuseExistingServer: false,
       timeout: 30_000,
@@ -38,7 +38,7 @@ export default defineConfig({
   projects: [
     {
       name: 'dev-demo',
-      testMatch: /\/(wizard|disputes-and-portal)\.spec\.ts$/,
+      testMatch: /\/(wizard|disputes-and-portal|checkpoint0-a11y|phase4-checkpointB)\.spec\.ts$/,
       use: {
         baseURL: 'http://localhost:5173',
         channel: 'chrome',

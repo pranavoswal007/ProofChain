@@ -132,7 +132,7 @@ export async function listNotificationsForUser(params: {
   }
 
   const docs = await Notification.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
-  const poIds = docs.map((d) => d.poId).filter(Boolean);
+  const poIds = docs.map((d) => d.poId).filter((id): id is NonNullable<typeof id> => Boolean(id));
   const pos =
     poIds.length > 0
       ? await PurchaseOrder.find({ _id: { $in: poIds }, orgId: params.orgId })

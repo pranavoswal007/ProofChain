@@ -22,9 +22,11 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [serverError, setServerError] = useState('');
-  const rawRedirect = searchParams.get('redirect') ?? '/';
+  const rawRedirect = searchParams.get('redirect') ?? '/dashboard';
   const safeRedirect =
-    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/';
+    rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') && rawRedirect !== '/'
+      ? rawRedirect
+      : '/dashboard';
 
   const {
     register,

@@ -319,6 +319,13 @@ export function ReceiveShipmentPage() {
     setUploadError('');
     setDedupeBanner('');
 
+    if (file.size > 25 * 1024 * 1024) {
+      setUploadError(
+        'File exceeds the 25 MB maximum upload limit. Please compress or choose a smaller file.',
+      );
+      return;
+    }
+
     const localBlobId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     await saveBlobToIndexedDb(orgId, userId, localBlobId, file);
 
@@ -1089,7 +1096,7 @@ export function ReceiveShipmentPage() {
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 text-xs text-slate-500">
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
                             {supplierName}
                             {!isPoBlind && totalQty > 0 && (
                               <>
@@ -1451,7 +1458,9 @@ export function ReceiveShipmentPage() {
                   <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
                     Capture / Upload Photo
                   </span>
-                  <span className="text-[11px] text-slate-500">JPEG, PNG, WEBP, HEIC</span>
+                  <span className="text-[11px] text-slate-500">
+                    JPEG, PNG, WEBP, HEIC · Max 25 MB
+                  </span>
                   <input
                     data-testid="upload-photo-input"
                     type="file"
@@ -1471,7 +1480,7 @@ export function ReceiveShipmentPage() {
                   <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
                     Upload Invoice / Packing Slip
                   </span>
-                  <span className="text-[11px] text-slate-500">PDF or image</span>
+                  <span className="text-[11px] text-slate-500">PDF or image · Max 25 MB</span>
                   <input
                     data-testid="upload-invoice-input"
                     type="file"

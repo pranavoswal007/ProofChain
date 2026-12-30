@@ -3,6 +3,10 @@ import fs from 'fs';
 import path from 'path';
 import { connectDB, disconnectDB } from '../config/db';
 import {
+  AnalyticsCache,
+  AnchorBatch,
+  AnchorKey,
+  AnomalyDismissal,
   Dispute,
   DistributedLock,
   EmailOutbox,
@@ -50,18 +54,27 @@ import { createAndReconcileShipment } from '../services/shipment.service';
 const FALLBACK_SEED_JPEG_B64 =
   '/9j/4AAQSkZJRgABAQAASABIAAD/wAARCAAgACADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9sAQwACAgICAgIDAgIDBQMDAwUGBQUFBQYIBgYGBgYICggICAgICAoKCgoKCgoKDAwMDAwMDg4ODg4PDw8PDw8PDw8P/9sAQwECAgIEBAQHBAQHEAsJCxAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ/90ABAAC/9oADAMBAAIRAxEAPwD5rooor/Tg+fCiiigD/9D5rooor/Tg+fCiiigD/9k=';
 
-function loadSeedPhotoBuffer(): Buffer {
-  const sampleFixture = path.resolve(process.cwd(), '../client/e2e/fixtures/dock-pallet-real.jpg');
-  if (fs.existsSync(sampleFixture)) {
-    return fs.readFileSync(sampleFixture);
+export function loadSeedPhotoBuffer(): Buffer {
+  const candidates = [
+    path.resolve(__dirname, '../../../client/e2e/fixtures/dock-pallet.jpg'),
+    path.resolve(process.cwd(), '../client/e2e/fixtures/dock-pallet.jpg'),
+    path.resolve(process.cwd(), 'client/e2e/fixtures/dock-pallet.jpg'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return fs.readFileSync(candidate);
+    }
   }
   return Buffer.from(FALLBACK_SEED_JPEG_B64, 'base64');
 }
 
 export async function runSeed() {
-  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_PROD_SEED !== 'true') {
+  if (
+    process.env.NODE_ENV === 'production' &&
+    (process.env.ALLOW_PROD_SEED !== 'true' || process.env.DEMO_MODE !== 'true')
+  ) {
     throw new Error(
-      'Refusing to run destructive seed when NODE_ENV=production unless ALLOW_PROD_SEED=true',
+      'Refusing to run destructive demo seed when NODE_ENV=production unless BOTH ALLOW_PROD_SEED=true and DEMO_MODE=true are set',
     );
   }
 
@@ -83,6 +96,10 @@ export async function runSeed() {
     ScheduledJob.deleteMany({}),
     EvidencePack.deleteMany({}),
     TamperBackup.deleteMany({}),
+    AnchorBatch.deleteMany({}),
+    AnchorKey.deleteMany({}),
+    AnalyticsCache.deleteMany({}),
+    AnomalyDismissal.deleteMany({}),
     RefreshToken.deleteMany({}),
     InviteToken.deleteMany({}),
     Evidence.deleteMany({}),
@@ -623,6 +640,7 @@ export async function runSeed() {
   });
   await resolveDispute(orgIdStr, rec10.dispute!._id.toString(), mgrIdStr, 'Manager', {
     type: 'credit_note',
+    faultParty: 'supplier',
     amount: 950000,
     supplierAgreed: true,
     closingNote: 'Credit note #CN-402 applied against invoice',

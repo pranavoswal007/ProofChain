@@ -1,6 +1,6 @@
 import multer from 'multer';
 
-export const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_EVIDENCE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 /**
  * Multer memoryStorage keeps the raw original buffer intact so SHA-256 hashing

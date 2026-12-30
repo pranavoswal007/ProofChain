@@ -58,6 +58,29 @@ const envSchema = z.object({
     .default('false')
     .transform((v) => v.toLowerCase() === 'true'),
   AI_VISION_API_KEY: z.string().optional().default(''),
+  ENFORCE_PROD_GUARDS: z
+    .string()
+    .optional()
+    .default('true')
+    .transform((v) => v.toLowerCase() !== 'false'),
+  COOKIE_SECURE: z
+    .string()
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v.toLowerCase() === 'true')),
+  LEDGER_KEYRING_JSON: z.string().optional().default(''),
+  ANCHOR_SIGNING_KEY: z.string().optional().default(''),
+  ANCHOR_KEY_ID: z.string().trim().min(1).max(64).default('anchor-v1'),
+  ANCHOR_KEYRING_JSON: z.string().optional().default(''),
+  ANCHOR_PROVIDER: z.enum(['rfc3161', 'local_file']).optional(),
+  TSA_URL: z.string().optional().default('https://freetsa.org/tsr'),
+  TSA_TRUST_ROOTS_PEM: z.string().optional().default(''),
+  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
+  ERROR_TRACKING_ENABLED: z
+    .string()
+    .optional()
+    .default('false')
+    .transform((v) => v.toLowerCase() === 'true'),
+  ERROR_TRACKING_DSN: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -106,3 +129,49 @@ export const env = {
   ...parsed.data,
   MAIL_OUTBOX_KEY_BUFFER: resolvedOutboxKey,
 };
+
+let testKeyringOverrides: Record<string, string> | null = null;
+let testActiveLedgerKey: { keyId: string; secret: string } | null = null;
+
+export function setTestLedgerKeyringOverrides(
+  keyring: Record<string, string> | null,
+  active?: { keyId: string; secret: string } | null,
+): void {
+  testKeyringOverrides = keyring;
+  testActiveLedgerKey = active ?? null;
+}
+
+export function getActiveLedgerSigningKey(): { keyId: string; secret: string } {
+  if (testActiveLedgerKey) {
+    return testActiveLedgerKey;
+  }
+  return {
+    keyId: env.LEDGER_KEY_ID,
+    secret: env.LEDGER_SECRET,
+  };
+}
+
+export function getLedgerSecretForKeyId(keyId: string): string | null {
+  if (testKeyringOverrides) {
+    return Object.prototype.hasOwnProperty.call(testKeyringOverrides, keyId)
+      ? (testKeyringOverrides[keyId] ?? null)
+      : null;
+  }
+  if (testActiveLedgerKey && testActiveLedgerKey.keyId === keyId) {
+    return testActiveLedgerKey.secret;
+  }
+  if (env.LEDGER_KEYRING_JSON) {
+    try {
+      const parsedRing = JSON.parse(env.LEDGER_KEYRING_JSON) as Record<string, unknown>;
+      if (typeof parsedRing[keyId] === 'string' && parsedRing[keyId].length > 0) {
+        return parsedRing[keyId] as string;
+      }
+    } catch {
+      // Ignore malformed optional override JSON here; prod guards validate separately if enabled
+    }
+  }
+  if (keyId === env.LEDGER_KEY_ID) {
+    return env.LEDGER_SECRET;
+  }
+  return null;
+}

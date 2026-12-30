@@ -1,0 +1,129 @@
+name: ProofChain CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality-and-tests:
+    name: Lint, Format, Typecheck, Audit, Unit & Contract Tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Production dependency security audit
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Format check (Prettier)
+        run: npm run format:check
+
+      - name: Lint (ESLint)
+        run: npm run lint
+
+      - name: Typecheck server & client
+        run: npm run typecheck --workspace=server && npx --workspace=client tsc --noEmit -p tsconfig.json
+
+      - name: Build server & client bundles
+        run: npm run build
+
+      - name: Verify OpenAPI spec has zero uncommitted drift
+        run: |
+          npm run openapi:export --workspace=server
+          git diff --exit-code docs/openapi.json
+
+      - name: Server Jest suite (includes RBAC matrix, OpenAPI drift, IDOR/NoSQL sweeps & ops tests)
+        run: npm test --workspace=server -- --verbose
+
+      - name: Client Vitest suite (includes bundle isolation & size audits)
+        run: npm test --workspace=client -- --reporter=verbose
+
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout full git history
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  e2e-and-lighthouse:
+    name: Playwright E2E (dev-demo & prod-preview) + Lighthouse CI
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    services:
+      mongodb:
+        image: mongo:7.0.15
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --eval 'db.adminCommand(\"ping\")'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Chrome for Playwright & Lighthouse
+        run: npx --workspace=client playwright install chrome --with-deps
+
+      - name: Build server & client
+        run: npm run build
+
+      - name: Seed database for E2E
+        run: npm run seed --workspace=server
+
+      - name: Run Playwright E2E (dev-demo & prod-preview projects)
+        run: npm run e2e --workspace=client -- --reporter=list
+
+      - name: Run Lighthouse CI budgets on built landing bundle
+        run: npx lhci autorun
+
+      - name: Upload Playwright artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@6f51ac03b9356f520e9adb1b1b7802705f340c2b # v4.5.0
+        with:
+          name: playwright-failure-artifacts
+          path: |
+            client/test-results/
+            client/playwright-report/
+            .lighthouseci/
+          retention-days: 7

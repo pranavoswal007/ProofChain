@@ -12,6 +12,7 @@ import { emitDisputeEvent, emitShipmentReconciled } from '../sockets';
 import { AppError, badRequest, conflict, notFound } from '../utils/AppError';
 import { canonicalJson, sha256 } from '../utils/crypto';
 import { buildPagination, formatPaginatedResponse } from '../utils/pagination';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import {
   buildCountAttestation,
   deleteStoredEvidenceFiles,
@@ -507,6 +508,8 @@ export async function submitDraftShipment(
     });
   }
 
+  await invalidateOrgAnalyticsCache(orgId);
+
   return {
     ...reconciliation,
     ledgerReceipt: formatLedgerReceipt(latestPo?.ledgerHead),
@@ -681,6 +684,8 @@ export async function createAndReconcileShipment(
       financialImpact: reconciliation.dispute.financialImpact,
     });
   }
+
+  await invalidateOrgAnalyticsCache(orgId);
 
   return {
     ...reconciliation,

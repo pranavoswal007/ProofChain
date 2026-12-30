@@ -15,6 +15,7 @@ import {
   type PurchaseOrderStatus,
   type ShipmentStatus,
 } from '../models';
+import { invalidateOrgAnalyticsCache } from './analyticsCache.service';
 import { recomputePaymentHold } from './dispute.service';
 import { appendEvent } from './ledger.service';
 import { createStructuredNotification } from './notification.service';
@@ -485,6 +486,8 @@ export async function processShipmentReconciliation(params: {
     await supplier.save();
   }
 
+  await invalidateOrgAnalyticsCache(po.orgId);
+
   return { summary, shipment, dispute };
 }
 
@@ -555,6 +558,8 @@ export async function reconcileCloseReceiving(params: {
     });
     dispute = upserted.dispute;
   }
+
+  await invalidateOrgAnalyticsCache(params.po.orgId);
 
   return { po: params.po, summary, dispute, alreadyClosed: false };
 }

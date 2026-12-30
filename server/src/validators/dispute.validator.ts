@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { objectIdSchema, paginationQuerySchema } from '../middleware/validate';
-import { DISPUTE_STATUSES, RESOLUTION_TYPES } from '../models';
+import { ASSIGNABLE_FAULT_PARTIES, DISPUTE_STATUSES, RESOLUTION_TYPES } from '../models';
 
 export const listDisputesQuerySchema = paginationQuerySchema.extend({
   status: z.enum(DISPUTE_STATUSES).optional(),
@@ -42,6 +42,7 @@ export const proposeResolutionSchema = z.object({
 
 export const resolveDisputeSchema = z.object({
   type: z.enum(RESOLUTION_TYPES),
+  faultParty: z.enum(ASSIGNABLE_FAULT_PARTIES),
   /** Integer minor currency units; defaults to incl-tax disputed total when omitted */
   amount: z.number().int().min(0).optional(),
   taxRateBps: z.number().int().min(0).max(10000).optional(),

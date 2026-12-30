@@ -75,10 +75,41 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
+      modulePreload: {
+        resolveDependencies: (_filename, deps) =>
+          deps.filter(
+            (dep) =>
+              !dep.includes('three-vendor') &&
+              !dep.includes('charts-vendor') &&
+              !dep.includes('HeroChain3D') &&
+              !dep.includes('ShipmentFillBox3D'),
+          ),
+      },
       rollupOptions: {
         input: {
           main: path.resolve(__dirname, 'index.html'),
           supplier: path.resolve(__dirname, 'supplier.html'),
+        },
+        output: {
+          manualChunks(id) {
+            if (
+              id.includes('/node_modules/react/') ||
+              id.includes('/node_modules/react-dom/') ||
+              id.includes('/node_modules/scheduler/') ||
+              id.includes('commonjsHelpers') ||
+              id.includes('jsx-runtime')
+            ) {
+              return 'react-vendor';
+            }
+            if (
+              id.includes('node_modules/three') ||
+              id.includes('@react-three/fiber') ||
+              id.includes('three-stdlib')
+            ) {
+              return 'three-vendor';
+            }
+            return undefined;
+          },
         },
       },
     },

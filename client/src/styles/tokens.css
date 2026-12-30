@@ -1,0 +1,54 @@
+/**
+ * ProofChain Design System Tokens (B7)
+ * Neutral Slate palette + Indigo accent (#4f46e5) + Semantic status colors.
+ * 8pt spacing scale, 12px-16px card/input radii, tabular numerals, light & dark modes.
+ */
+:root {
+  color-scheme: light;
+
+  /* Brand & Accent (single indigo accent) */
+  --pc-accent: #4f46e5;
+  --pc-accent-hover: #4338ca;
+  --pc-accent-soft: #eef2ff;
+  --pc-accent-fg: #ffffff;
+
+  /* Neutral Surfaces */
+  --pc-bg: #f8fafc;
+  --pc-surface: #ffffff;
+  --pc-surface-muted: #f1f5f9;
+  --pc-border: #e2e8f0;
+  --pc-text: #0f172a;
+  --pc-text-muted: #475569;
+
+  /* Semantic Status (green matched / amber partial / red discrepancy) */
+  --pc-status-matched: #059669;
+  --pc-status-partial: #b45309;
+  --pc-status-discrepancy: #dc2626;
+
+  /* 8pt Layout & Radius Scale */
+  --pc-max-width: 1200px;
+  --pc-radius-md: 12px;
+  --pc-radius-lg: 16px;
+  --pc-motion-fast: 150ms;
+  --pc-motion-standard: 220ms;
+  --pc-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --pc-accent: #6366f1;
+  --pc-accent-hover: #818cf8;
+  --pc-accent-soft: rgba(79, 70, 229, 0.16);
+
+  --pc-bg: #020617;
+  --pc-surface: #0f172a;
+  --pc-surface-muted: #1e293b;
+  --pc-border: #1e293b;
+  --pc-text: #f8fafc;
+  --pc-text-muted: #cbd5e1;
+
+  --pc-status-matched: #34d399;
+  --pc-status-partial: #fbbf24;
+  --pc-status-discrepancy: #fb7185;
+}

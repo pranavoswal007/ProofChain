@@ -5,6 +5,7 @@ import * as poController from '../controllers/po.controller';
 import { authenticate, requireRole } from '../middleware/auth';
 import { objectIdSchema, validate } from '../middleware/validate';
 import { EVIDENCE_PACK_VARIANTS } from '../models';
+import * as anchorService from '../services/anchor.service';
 import * as evidencePackService from '../services/evidencePack.service';
 import * as securityService from '../services/security.service';
 import * as timelineService from '../services/timeline.service';
@@ -102,6 +103,16 @@ router.get(
   eventController.verifyPOChain,
 );
 
+router.get(
+  '/:id/anchor/verify',
+  requireRole('Admin', 'Manager'),
+  validate({ params: idParamSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await anchorService.verifyAnchorForPO(req.user!.orgId, String(req.params.id));
+    res.json({ success: true, data: result });
+  }),
+);
+
 // Admin acknowledgement of tamper failure in separate append-only security_events collection
 router.post(
   '/:id/integrity/acknowledge',
@@ -167,7 +178,7 @@ router.get(
   requireRole('Admin', 'Manager'),
   validate({ params: packParamSchema }),
   asyncHandler(async (req: Request, res: Response) => {
-    const { pack, buffer } = await evidencePackService.getEvidencePackPdfBuffer(
+    const { pack, stream } = await evidencePackService.getEvidencePackFileStream(
       req.user!.orgId,
       String(req.params.id),
       String(req.params.packId),
@@ -179,7 +190,7 @@ router.get(
       'Content-Disposition',
       `attachment; filename="proofchain-pack-${pack.variant}-${pack.packId}.pdf"`,
     );
-    res.send(buffer);
+    stream.pipe(res);
   }),
 );
 
@@ -202,10 +213,48 @@ router.get(
         packSha256: pack.packSha256,
         attestedValidAtSeq: pack.attestedValidAtSeq,
         attestedHeadHash: pack.attestedHeadHash,
+        anchorStatus: pack.anchorStatus,
         generatedAt: pack.generatedAt,
         files: pack.manifest,
+        anchorAttestation: pack.anchorAttestation ?? null,
       },
     });
+  }),
+);
+
+router.get(
+  '/:id/evidence-packs/:packId/bundle',
+  requireRole('Admin', 'Manager'),
+  validate({ params: packParamSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const { pack, zipBuffer } = await evidencePackService.getEvidencePackBundleZip(
+      req.user!.orgId,
+      String(req.params.id),
+      String(req.params.packId),
+    );
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="proofchain-pack-${pack.variant}-${pack.packId}.zip"`,
+    );
+    res.send(zipBuffer);
+  }),
+);
+
+router.post(
+  '/:id/evidence-packs/:packId/refresh-anchor',
+  requireRole('Admin', 'Manager'),
+  validate({ params: packParamSchema }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const result = await evidencePackService.refreshEvidencePackAnchorProof({
+      orgId: req.user!.orgId,
+      poId: String(req.params.id),
+      packId: String(req.params.packId),
+      actorId: req.user!.userId,
+    });
+    res.json({ success: true, data: result });
   }),
 );
 

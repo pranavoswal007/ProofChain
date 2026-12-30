@@ -61,7 +61,14 @@ interface MatrixCell {
     | 'notifications_list'
     | 'reports_discrepancies'
     | 'demo_tamper'
-    | 'internal_tick';
+    | 'internal_tick'
+    | 'anchors_now'
+    | 'po_anchor_verify'
+    | 'analytics_overview'
+    | 'analytics_suppliers'
+    | 'analytics_scorecard'
+    | 'analytics_anomalies'
+    | 'analytics_anomaly_dismiss';
   expectedStatus: number;
   label: string;
 }
@@ -793,6 +800,247 @@ const MATRIX_CELLS: MatrixCell[] = [
     expectedStatus: 403,
     label: 'POST /purchase-orders/:id/integrity/acknowledge',
   },
+  // Phase 4 Checkpoint A: External Anchoring & Analytics endpoints
+  {
+    id: 'ANC-NOW-Admin',
+    actor: 'Admin',
+    method: 'POST',
+    endpointKey: 'anchors_now',
+    expectedStatus: 200,
+    label: 'POST /anchors/now',
+  },
+  {
+    id: 'ANC-NOW-Manager',
+    actor: 'Manager',
+    method: 'POST',
+    endpointKey: 'anchors_now',
+    expectedStatus: 403,
+    label: 'POST /anchors/now',
+  },
+  {
+    id: 'ANC-NOW-Warehouse',
+    actor: 'Warehouse',
+    method: 'POST',
+    endpointKey: 'anchors_now',
+    expectedStatus: 403,
+    label: 'POST /anchors/now',
+  },
+  {
+    id: 'ANC-NOW-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'POST',
+    endpointKey: 'anchors_now',
+    expectedStatus: 403,
+    label: 'POST /anchors/now',
+  },
+  {
+    id: 'ANC-VER-Admin',
+    actor: 'Admin',
+    method: 'GET',
+    endpointKey: 'po_anchor_verify',
+    expectedStatus: 200,
+    label: 'GET /purchase-orders/:id/anchor/verify',
+  },
+  {
+    id: 'ANC-VER-Manager',
+    actor: 'Manager',
+    method: 'GET',
+    endpointKey: 'po_anchor_verify',
+    expectedStatus: 200,
+    label: 'GET /purchase-orders/:id/anchor/verify',
+  },
+  {
+    id: 'ANC-VER-Warehouse',
+    actor: 'Warehouse',
+    method: 'GET',
+    endpointKey: 'po_anchor_verify',
+    expectedStatus: 403,
+    label: 'GET /purchase-orders/:id/anchor/verify',
+  },
+  {
+    id: 'ANC-VER-WarehouseBlind',
+    actor: 'WarehouseBlind',
+    method: 'GET',
+    endpointKey: 'po_anchor_verify',
+    expectedStatus: 403,
+    label: 'GET /purchase-orders/:id/anchor/verify',
+  },
+  {
+    id: 'ANC-VER-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'GET',
+    endpointKey: 'po_anchor_verify',
+    expectedStatus: 403,
+    label: 'GET /purchase-orders/:id/anchor/verify',
+  },
+  {
+    id: 'ANL-OVR-Admin',
+    actor: 'Admin',
+    method: 'GET',
+    endpointKey: 'analytics_overview',
+    expectedStatus: 200,
+    label: 'GET /analytics/overview',
+  },
+  {
+    id: 'ANL-OVR-Manager',
+    actor: 'Manager',
+    method: 'GET',
+    endpointKey: 'analytics_overview',
+    expectedStatus: 200,
+    label: 'GET /analytics/overview',
+  },
+  {
+    id: 'ANL-OVR-Warehouse',
+    actor: 'Warehouse',
+    method: 'GET',
+    endpointKey: 'analytics_overview',
+    expectedStatus: 403,
+    label: 'GET /analytics/overview',
+  },
+  {
+    id: 'ANL-OVR-WarehouseBlind',
+    actor: 'WarehouseBlind',
+    method: 'GET',
+    endpointKey: 'analytics_overview',
+    expectedStatus: 403,
+    label: 'GET /analytics/overview',
+  },
+  {
+    id: 'ANL-OVR-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'GET',
+    endpointKey: 'analytics_overview',
+    expectedStatus: 403,
+    label: 'GET /analytics/overview',
+  },
+  {
+    id: 'ANL-SUP-Admin',
+    actor: 'Admin',
+    method: 'GET',
+    endpointKey: 'analytics_suppliers',
+    expectedStatus: 200,
+    label: 'GET /analytics/suppliers',
+  },
+  {
+    id: 'ANL-SUP-Manager',
+    actor: 'Manager',
+    method: 'GET',
+    endpointKey: 'analytics_suppliers',
+    expectedStatus: 200,
+    label: 'GET /analytics/suppliers',
+  },
+  {
+    id: 'ANL-SUP-Warehouse',
+    actor: 'Warehouse',
+    method: 'GET',
+    endpointKey: 'analytics_suppliers',
+    expectedStatus: 403,
+    label: 'GET /analytics/suppliers',
+  },
+  {
+    id: 'ANL-SUP-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'GET',
+    endpointKey: 'analytics_suppliers',
+    expectedStatus: 403,
+    label: 'GET /analytics/suppliers',
+  },
+  {
+    id: 'ANL-SCR-Admin',
+    actor: 'Admin',
+    method: 'GET',
+    endpointKey: 'analytics_scorecard',
+    expectedStatus: 200,
+    label: 'GET /analytics/suppliers/:id/scorecard',
+  },
+  {
+    id: 'ANL-SCR-Manager',
+    actor: 'Manager',
+    method: 'GET',
+    endpointKey: 'analytics_scorecard',
+    expectedStatus: 200,
+    label: 'GET /analytics/suppliers/:id/scorecard',
+  },
+  {
+    id: 'ANL-SCR-Warehouse',
+    actor: 'Warehouse',
+    method: 'GET',
+    endpointKey: 'analytics_scorecard',
+    expectedStatus: 403,
+    label: 'GET /analytics/suppliers/:id/scorecard',
+  },
+  {
+    id: 'ANL-SCR-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'GET',
+    endpointKey: 'analytics_scorecard',
+    expectedStatus: 403,
+    label: 'GET /analytics/suppliers/:id/scorecard',
+  },
+  {
+    id: 'ANL-ANO-Admin',
+    actor: 'Admin',
+    method: 'GET',
+    endpointKey: 'analytics_anomalies',
+    expectedStatus: 200,
+    label: 'GET /analytics/anomalies',
+  },
+  {
+    id: 'ANL-ANO-Manager',
+    actor: 'Manager',
+    method: 'GET',
+    endpointKey: 'analytics_anomalies',
+    expectedStatus: 200,
+    label: 'GET /analytics/anomalies',
+  },
+  {
+    id: 'ANL-ANO-Warehouse',
+    actor: 'Warehouse',
+    method: 'GET',
+    endpointKey: 'analytics_anomalies',
+    expectedStatus: 403,
+    label: 'GET /analytics/anomalies',
+  },
+  {
+    id: 'ANL-ANO-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'GET',
+    endpointKey: 'analytics_anomalies',
+    expectedStatus: 403,
+    label: 'GET /analytics/anomalies',
+  },
+  {
+    id: 'ANL-DIS-Admin',
+    actor: 'Admin',
+    method: 'POST',
+    endpointKey: 'analytics_anomaly_dismiss',
+    expectedStatus: 200,
+    label: 'POST /analytics/anomalies/:id/dismiss',
+  },
+  {
+    id: 'ANL-DIS-Manager',
+    actor: 'Manager',
+    method: 'POST',
+    endpointKey: 'analytics_anomaly_dismiss',
+    expectedStatus: 200,
+    label: 'POST /analytics/anomalies/:id/dismiss',
+  },
+  {
+    id: 'ANL-DIS-Warehouse',
+    actor: 'Warehouse',
+    method: 'POST',
+    endpointKey: 'analytics_anomaly_dismiss',
+    expectedStatus: 403,
+    label: 'POST /analytics/anomalies/:id/dismiss',
+  },
+  {
+    id: 'ANL-DIS-SupplierJWT',
+    actor: 'SupplierJWT',
+    method: 'POST',
+    endpointKey: 'analytics_anomaly_dismiss',
+    expectedStatus: 403,
+    label: 'POST /analytics/anomalies/:id/dismiss',
+  },
 ];
 
 describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x blindMode)', () => {
@@ -1045,6 +1293,7 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
       portalTokenId: magicRes.body.data?.tokenId as string,
       poId,
       blindPoId,
+      supplierId,
       disputeId,
       noteId: noteDoc._id.toString(),
       ownShipmentId: draft1,
@@ -1100,6 +1349,7 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
         pathUrl = `/api/v1/disputes/${w.disputeId}/resolve`;
         body = {
           type: 'credit_note',
+          faultParty: 'supplier',
           amount: 8000000,
           closingNote: 'Matrix resolve check',
           supplierAgreed: false,
@@ -1162,6 +1412,28 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
       case 'supplier_timeline':
         pathUrl = '/api/v1/supplier/dispute/timeline';
         break;
+      case 'anchors_now':
+        pathUrl = '/api/v1/anchors/now';
+        break;
+      case 'po_anchor_verify':
+        pathUrl = `/api/v1/purchase-orders/${targetPoId}/anchor/verify`;
+        break;
+      case 'analytics_overview':
+        pathUrl = '/api/v1/analytics/overview';
+        break;
+      case 'analytics_suppliers':
+        pathUrl = '/api/v1/analytics/suppliers';
+        break;
+      case 'analytics_scorecard':
+        pathUrl = `/api/v1/analytics/suppliers/${w.supplierId}/scorecard`;
+        break;
+      case 'analytics_anomalies':
+        pathUrl = '/api/v1/analytics/anomalies';
+        break;
+      case 'analytics_anomaly_dismiss':
+        pathUrl = `/api/v1/analytics/anomalies/${encodeURIComponent(`REPEATED_DUPLICATE_HASH:${w.supplierId}`)}/dismiss`;
+        body = { reason: 'Reviewed and confirmed non-actionable' };
+        break;
       case 'org_settings':
         pathUrl = '/api/v1/organization/settings';
         body = { blindReceiving: false };
@@ -1218,6 +1490,40 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
       .set('X-Internal-Secret', 'matrix-internal-tick-secret-32chars');
     expect(okRes.status).toBe(200);
     process.env.INTERNAL_TICK_SECRET = prev;
+  });
+
+  it('H.1 #2: rejects legacy X-Internal-Tick-Secret alias (403) while X-Internal-Secret succeeds (200) and rate-limits bursts (429)', async () => {
+    const prev = process.env.INTERNAL_TICK_SECRET;
+    process.env.INTERNAL_TICK_SECRET = 'matrix-internal-tick-secret-32chars';
+    try {
+      const legacyRes = await request(app)
+        .post('/api/v1/internal/tick')
+        .set('X-Forwarded-For', '198.51.100.200')
+        .set('X-Internal-Tick-Secret', 'matrix-internal-tick-secret-32chars');
+      expect(legacyRes.status).toBe(403);
+
+      const exactRes = await request(app)
+        .post('/api/v1/internal/tick')
+        .set('X-Forwarded-For', '198.51.100.200')
+        .set('X-Internal-Secret', 'matrix-internal-tick-secret-32chars');
+      expect(exactRes.status).toBe(200);
+
+      // Exhaust 60 req/min limit for distinct cron test IP -> hits 429
+      let hit429 = false;
+      for (let i = 0; i < 62; i += 1) {
+        const res = await request(app)
+          .post('/api/v1/internal/tick')
+          .set('X-Forwarded-For', '198.51.100.200')
+          .set('X-Internal-Secret', 'matrix-internal-tick-secret-32chars');
+        if (res.status === 429) {
+          hit429 = true;
+          break;
+        }
+      }
+      expect(hit429).toBe(true);
+    } finally {
+      process.env.INTERNAL_TICK_SECRET = prev;
+    }
   });
 
   it('hides newly added or unknown future event types from both Warehouse timeline and Supplier portal timeline by default', async () => {
@@ -1296,8 +1602,11 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
         samplePath?: string;
       }
     > = {
+      'GET /healthz': { access: 'public' },
+      'GET /readyz': { access: 'public' },
       'GET /api/v1/health': { access: 'public' },
       'GET /api/v1/openapi.json': { access: 'public' },
+      'GET /.well-known/proofchain-anchor-key': { access: 'public' },
       'GET /api/v1/verify/:packId': { access: 'public', samplePath: `/api/v1/verify/${w.packId}` },
       'POST /api/v1/auth/register': { access: 'public' },
       'POST /api/v1/auth/login': { access: 'public' },
@@ -1380,6 +1689,14 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
         access: 'jwt',
         samplePath: `/api/v1/purchase-orders/${w.poId}/evidence-packs/${w.packId}/manifest`,
       },
+      'GET /api/v1/purchase-orders/:id/evidence-packs/:packId/bundle': {
+        access: 'jwt',
+        samplePath: `/api/v1/purchase-orders/${w.poId}/evidence-packs/${w.packId}/bundle`,
+      },
+      'POST /api/v1/purchase-orders/:id/evidence-packs/:packId/refresh-anchor': {
+        access: 'jwt',
+        samplePath: `/api/v1/purchase-orders/${w.poId}/evidence-packs/${w.packId}/refresh-anchor`,
+      },
       'GET /api/v1/shipments/check-delivery-no': { access: 'jwt' },
       'GET /api/v1/shipments': { access: 'jwt' },
       'POST /api/v1/shipments/draft': { access: 'jwt' },
@@ -1406,6 +1723,10 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
       'POST /api/v1/evidence/:id/void': {
         access: 'jwt',
         samplePath: `/api/v1/evidence/${w.ownEvidenceId}/void`,
+      },
+      'POST /api/v1/evidence/:id/erase': {
+        access: 'jwt',
+        samplePath: `/api/v1/evidence/${w.ownEvidenceId}/erase`,
       },
       'GET /api/v1/evidence/:id/file': {
         access: 'jwt',
@@ -1475,6 +1796,22 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
       'POST /api/v1/demo/tamper': { access: 'jwt' },
       'POST /api/v1/demo/tamper/restore': { access: 'jwt' },
       'POST /api/v1/internal/tick': { access: 'internal_secret' },
+      'POST /api/v1/anchors/now': { access: 'jwt' },
+      'GET /api/v1/purchase-orders/:id/anchor/verify': {
+        access: 'jwt',
+        samplePath: `/api/v1/purchase-orders/${w.poId}/anchor/verify`,
+      },
+      'GET /api/v1/analytics/overview': { access: 'jwt' },
+      'GET /api/v1/analytics/suppliers': { access: 'jwt' },
+      'GET /api/v1/analytics/suppliers/:id/scorecard': {
+        access: 'jwt',
+        samplePath: `/api/v1/analytics/suppliers/${w.supplierId}/scorecard`,
+      },
+      'GET /api/v1/analytics/anomalies': { access: 'jwt' },
+      'POST /api/v1/analytics/anomalies/:id/dismiss': {
+        access: 'jwt',
+        samplePath: `/api/v1/analytics/anomalies/${encodeURIComponent(`REPEATED_DUPLICATE_HASH:${w.supplierId}`)}/dismiss`,
+      },
     };
 
     const registeredKeys = registered.map((r) => `${r.method} ${r.path}`);
@@ -1516,7 +1853,7 @@ describe('Checkpoint A Pre-Handler Table-Driven Role Matrix (role x endpoint x b
 
   it('OpenAPI drift check: all registered /api/v1 Express routes match openApiSpec and committed docs/openapi.json', () => {
     const registered = collectRegisteredRoutes(app).filter(
-      (r) => r.path !== '/api/v1/openapi.json',
+      (r) => r.path.startsWith('/api/v1/') && r.path !== '/api/v1/openapi.json',
     );
     const expressPairs = new Set(
       registered.map((r) => `${r.method} ${expressRouteToOpenApiPath(r.path)}`),

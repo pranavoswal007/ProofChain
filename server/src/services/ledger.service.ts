@@ -1,7 +1,12 @@
 import type mongoose from 'mongoose';
-import { env } from '../config/env';
-import { Event, PurchaseOrder, type EventType, type IEvent } from '../models';
-import { computeEventHash, constantTimeHexEquals, GENESIS_PREV_HASH } from '../utils/crypto';
+import { env, getActiveLedgerSigningKey, getLedgerSecretForKeyId } from '../config/env';
+import { Event, Evidence, PurchaseOrder, Shipment, type EventType, type IEvent } from '../models';
+import {
+  computeEventHash,
+  constantTimeHexEquals,
+  GENESIS_PREV_HASH,
+  hmacSha256,
+} from '../utils/crypto';
 
 export interface AppendEventInput {
   orgId: mongoose.Types.ObjectId | string;
@@ -18,10 +23,14 @@ export interface AppendEventInput {
 
 export interface VerifyChainResult {
   valid: boolean;
+  verificationStatus?: 'valid' | 'erased' | 'tampered';
   brokenAtIndex: number | null;
   totalEvents: number;
   headSeq?: number | null;
   headHash?: string | null;
+  observedHeadHash?: string;
+  erasedEvidenceCount?: number;
+  erasedEvidenceIds?: string[];
   reason?: string;
 }
 
@@ -59,7 +68,7 @@ export async function appendEvent(input: AppendEventInput): Promise<IEvent> {
   const actor = String(input.actor);
   const chainIdStr = String(input.chainId);
   const shipmentIdStr = input.shipmentId ? String(input.shipmentId) : null;
-  const keyId = env.LEDGER_KEY_ID;
+  const { keyId, secret: activeSecret } = getActiveLedgerSigningKey();
   // Normalize via JSON round-trip so Mongoose subdocuments/Dates become plain objects matching .lean() reads
   const normalizedPayload = JSON.parse(
     JSON.stringify(input.intentId ? { ...input.payload, intentId: input.intentId } : input.payload),
@@ -92,6 +101,7 @@ export async function appendEvent(input: AppendEventInput): Promise<IEvent> {
       payload: normalizedPayload,
       timestamp,
       actor,
+      secret: activeSecret,
     });
 
     try {
@@ -176,6 +186,11 @@ export async function verifyChain(
 
   const headSeq = po?.ledgerHead?.seq ?? null;
   const headHash = po?.ledgerHead?.hash ?? null;
+  const rawLastHash = events.length > 0 ? events[events.length - 1]!.hash : null;
+  const observedHeadHash =
+    rawLastHash && headHash && rawLastHash !== headHash
+      ? hmacSha256(`${rawLastHash}:${headHash}`)
+      : (headHash ?? rawLastHash ?? GENESIS_PREV_HASH);
 
   if (events.length === 0) {
     if (upToSeq !== undefined || headSeq !== null || headHash !== null) {
@@ -185,10 +200,18 @@ export async function verifyChain(
         totalEvents: 0,
         headSeq,
         headHash,
+        observedHeadHash,
         reason: 'Chain truncation detected: PurchaseOrder ledgerHead exists but no events found',
       };
     }
-    return { valid: true, brokenAtIndex: null, totalEvents: 0, headSeq: null, headHash: null };
+    return {
+      valid: true,
+      brokenAtIndex: null,
+      totalEvents: 0,
+      headSeq: null,
+      headHash: null,
+      observedHeadHash,
+    };
   }
 
   for (let i = 0; i < events.length; i += 1) {
@@ -200,6 +223,9 @@ export async function verifyChain(
         valid: false,
         brokenAtIndex: i,
         totalEvents: events.length,
+        headSeq,
+        headHash,
+        observedHeadHash,
         reason: `Sequence gap at index ${i}: expected seq ${i}, got ${evt.seq}`,
       };
     }
@@ -209,12 +235,29 @@ export async function verifyChain(
         valid: false,
         brokenAtIndex: i,
         totalEvents: events.length,
+        headSeq,
+        headHash,
+        observedHeadHash,
         reason: `prevHash mismatch at index ${i}`,
       };
     }
 
+    const evtKeyId = evt.keyId ?? env.LEDGER_KEY_ID;
+    const keySecret = getLedgerSecretForKeyId(evtKeyId);
+    if (!keySecret) {
+      return {
+        valid: false,
+        brokenAtIndex: i,
+        totalEvents: events.length,
+        headSeq,
+        headHash,
+        observedHeadHash,
+        reason: `Unknown ledger keyId "${evtKeyId}" at index ${i}`,
+      };
+    }
+
     const expectedHash = computeEventHash({
-      keyId: evt.keyId ?? env.LEDGER_KEY_ID,
+      keyId: evtKeyId,
       chainId: evt.chainId.toString(),
       seq: evt.seq,
       type: evt.type,
@@ -223,6 +266,7 @@ export async function verifyChain(
       payload: (evt.payload ?? {}) as Record<string, unknown>,
       timestamp: evt.timestamp,
       actor: evt.actor,
+      secret: keySecret,
     });
 
     if (!constantTimeHexEquals(evt.hash, expectedHash)) {
@@ -230,6 +274,9 @@ export async function verifyChain(
         valid: false,
         brokenAtIndex: i,
         totalEvents: events.length,
+        headSeq,
+        headHash,
+        observedHeadHash,
         reason: `HMAC verification mismatch at index ${i}`,
       };
     }
@@ -240,19 +287,23 @@ export async function verifyChain(
     if (lastEvent.seq < upToSeq) {
       return {
         valid: false,
+        verificationStatus: 'tampered',
         brokenAtIndex: events.length,
         totalEvents: events.length,
         headSeq: lastEvent.seq,
         headHash: lastEvent.hash,
+        observedHeadHash,
         reason: `Chain does not reach requested seq=${upToSeq} (latest seq=${lastEvent.seq})`,
       };
     }
     return {
       valid: true,
+      verificationStatus: 'valid',
       brokenAtIndex: null,
       totalEvents: events.length,
       headSeq: lastEvent.seq,
       headHash: lastEvent.hash,
+      observedHeadHash,
     };
   }
 
@@ -260,29 +311,51 @@ export async function verifyChain(
     if (lastEvent.seq < headSeq) {
       return {
         valid: false,
+        verificationStatus: 'tampered',
         brokenAtIndex: events.length,
         totalEvents: events.length,
         headSeq,
         headHash,
+        observedHeadHash,
         reason: `Tail truncation detected: ledger tail seq=${lastEvent.seq} < PO ledgerHead seq=${headSeq}`,
       };
     }
     if (lastEvent.seq === headSeq && !constantTimeHexEquals(lastEvent.hash, headHash)) {
       return {
         valid: false,
+        verificationStatus: 'tampered',
         brokenAtIndex: events.length - 1,
         totalEvents: events.length,
         headSeq,
         headHash,
+        observedHeadHash,
         reason: 'Tail hash mismatch against PO ledgerHead',
       };
     }
   }
 
+  // Distinguish PII-erased evidence tombstones from ledger tampering
+  const poShipments = await Shipment.find({ poId: chainId }).select('_id').lean();
+  const shipmentIds = poShipments.map((s) => s._id);
+  const erasedEvidences =
+    shipmentIds.length > 0
+      ? await Evidence.find({
+          shipmentId: { $in: shipmentIds },
+          erasedAt: { $exists: true },
+        })
+          .select('_id')
+          .lean()
+      : [];
+  const erasedEvidenceIds = erasedEvidences.map((e) => e._id.toString());
+
   return {
     valid: true,
+    verificationStatus: erasedEvidenceIds.length > 0 ? 'erased' : 'valid',
     brokenAtIndex: null,
     totalEvents: events.length,
+    observedHeadHash,
+    erasedEvidenceCount: erasedEvidenceIds.length,
+    ...(erasedEvidenceIds.length > 0 ? { erasedEvidenceIds } : {}),
     ...(upToSeq !== undefined ? { headSeq: lastEvent.seq, headHash: lastEvent.hash } : {}),
   };
 }

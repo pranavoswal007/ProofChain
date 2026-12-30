@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import aiRoutes from './ai.routes';
+import analyticsRoutes from './analytics.routes';
+import anchorRoutes from './anchor.routes';
 import authRoutes from './auth.routes';
 import demoRoutes from './demo.routes';
 import disputeRoutes from './dispute.routes';
@@ -39,6 +41,9 @@ router.get('/health', (_req, res) => {
 });
 
 router.use('/auth', authRoutes);
+router.use('/anchors', anchorRoutes);
+router.use('/analytics', analyticsRoutes);
+router.use('/anchors', anchorRoutes);
 router.use('/organization', orgRoutes);
 router.use('/ai', aiRoutes);
 router.use('/suppliers', supplierRoutes);

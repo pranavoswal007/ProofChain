@@ -28,6 +28,11 @@ export const queryKeys = {
   dispute: (id: string) => ['dispute', id] as const,
   disputeOutbox: (id: string) => ['dispute-outbox', id] as const,
   poEvidencePacks: (id: string) => ['po-evidence-packs', id] as const,
+  poAnchorVerify: (id: string) => ['po-anchor-verify', id] as const,
+  analyticsOverview: (params?: object) => ['analytics-overview', params] as const,
+  analyticsSuppliers: (params?: object) => ['analytics-suppliers', params] as const,
+  analyticsScorecard: (id: string, params?: object) => ['analytics-scorecard', id, params] as const,
+  analyticsAnomalies: (params?: object) => ['analytics-anomalies', params] as const,
   notifications: () => ['notifications'] as const,
 };
 
@@ -316,8 +321,11 @@ export function usePOEvidencePacks(poId: string | undefined, enabled = true) {
     enabled: Boolean(poId) && enabled,
     refetchInterval: (query) => {
       const data = query.state.data;
-      if (Array.isArray(data) && data.some((p) => p.status === 'pending')) {
-        return 1200;
+      if (
+        Array.isArray(data) &&
+        data.some((p) => p.status === 'pending' || p.status === 'processing')
+      ) {
+        return 800;
       }
       return false;
     },
@@ -389,6 +397,90 @@ export function useMarkAllNotificationsRead() {
     mutationFn: () => apiClient.markAllNotificationsRead(),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: queryKeys.notifications() });
+    },
+  });
+}
+
+export function usePOAnchorVerify(poId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.poAnchorVerify(poId ?? ''),
+    queryFn: () => apiClient.verifyPOAnchor(poId!),
+    enabled: Boolean(poId) && enabled,
+  });
+}
+
+export function useTriggerAnchorNow(poId?: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => apiClient.triggerAnchorNow(),
+    onSuccess: () => {
+      if (poId) {
+        void qc.invalidateQueries({ queryKey: queryKeys.poAnchorVerify(poId) });
+        void qc.invalidateQueries({ queryKey: queryKeys.poEvidencePacks(poId) });
+      } else {
+        void qc.invalidateQueries({ queryKey: ['po-anchor-verify'] });
+      }
+    },
+  });
+}
+
+export function useRefreshPackAnchor(poId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (packId: string) => apiClient.refreshEvidencePackAnchor(poId, packId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: queryKeys.poEvidencePacks(poId) });
+      void qc.invalidateQueries({ queryKey: ['purchase-order-timeline', poId] });
+    },
+  });
+}
+
+export function useAnalyticsOverview(
+  params?: { from?: string; to?: string; supplierId?: string },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.analyticsOverview(params),
+    queryFn: () => apiClient.getAnalyticsOverview(params),
+    enabled,
+  });
+}
+
+export function useAnalyticsSuppliers(params?: { from?: string; to?: string }, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analyticsSuppliers(params),
+    queryFn: () => apiClient.getAnalyticsSuppliers(params),
+    enabled,
+  });
+}
+
+export function useSupplierScorecard(
+  supplierId: string | undefined,
+  params?: { from?: string; to?: string },
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: queryKeys.analyticsScorecard(supplierId ?? '', params),
+    queryFn: () => apiClient.getSupplierScorecard(supplierId!, params),
+    enabled: Boolean(supplierId) && enabled,
+  });
+}
+
+export function useAnalyticsAnomalies(params?: { includeDismissed?: boolean }, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.analyticsAnomalies(params),
+    queryFn: () => apiClient.getAnalyticsAnomalies(params),
+    enabled,
+  });
+}
+
+export function useDismissAnalyticsAnomaly() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ anomalyKey, reason }: { anomalyKey: string; reason: string }) =>
+      apiClient.dismissAnalyticsAnomaly(anomalyKey, reason),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['analytics-anomalies'] });
     },
   });
 }
